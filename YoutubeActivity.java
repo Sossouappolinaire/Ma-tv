@@ -1,0 +1,104 @@
+package com.example.matv;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** YouTube dans l'application, sans compte : on ouvre une vidéo puis on l'importe. */
+public class YoutubeActivity extends Activity {
+
+    private static final Pattern ID = Pattern.compile("(?:[?&]v=|/shorts/|/live/|youtu\\.be/)([A-Za-z0-9_-]{11})");
+    private WebView web;
+    private Button importer;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setFitsSystemWindows(true);
+        web = new WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.setWebViewClient(new WebViewClient());
+        android.widget.ProgressBar barre = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView v, int n) {
+                barre.setProgress(n);
+                barre.setVisibility(n < 100 ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+        });
+        page.addView(barre, new LinearLayout.LayoutParams(-1, -2));
+        web.loadUrl("https://m.youtube.com");
+        importer = Ui.bouton(this, "➕ Importer cette vidéo", Ui.VIOLET);
+        importer.setOnClickListener(v -> importer());
+        page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(importer);
+        setContentView(page);
+    }
+
+    private void importer() {
+        Matcher m = ID.matcher(String.valueOf(web.getUrl()));
+        if (!m.find()) { dire("Ouvrez d'abord une vidéo."); return; }
+        String id = m.group(1);
+        Ui.occupe(importer, "Importation…");
+        new Thread(() -> {
+            try {
+                // Titre public de la vidéo : ni compte ni clé
+                String adresse = "https://www.youtube.com/oembed?format=json&url="
+                        + URLEncoder.encode("https://www.youtube.com/watch?v=" + id, "UTF-8");
+                String titre;
+                try (Scanner s = new Scanner(new URL(adresse).openStream(), "UTF-8")) {
+                    titre = new JSONObject(s.useDelimiter("\\A").next()).getString("title");
+                }
+                runOnUiThread(() -> { Ui.libre(importer); enregistrer(id, titre); });
+            } catch (Exception e) {
+                runOnUiThread(() -> { Ui.libre(importer); dire("Impossible d'importer cette vidéo."); });
+            }
+        }).start();
+    }
+
+    private void enregistrer(String id, String titre) {
+        try {
+            JSONArray a = new JSONArray(getSharedPreferences("youtube", MODE_PRIVATE).getString("videos", "[]"));
+            for (int i = 0; i < a.length(); i++)
+                if (id.equals(a.getJSONObject(i).getString("id"))) { dire("Déjà importée."); return; }
+            a.put(new JSONObject().put("id", id).put("titre", titre).put("m", true));
+            getSharedPreferences("youtube", MODE_PRIVATE).edit().putString("videos", a.toString()).apply();
+            dire("✅ Importée : " + titre);
+        } catch (Exception e) {
+            dire("Enregistrement impossible.");
+        }
+    }
+
+    private void dire(String t) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show(); }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() { super.onPause(); web.onPause(); }
+
+    @Override
+    protected void onResume() { super.onResume(); web.onResume(); }
+
+    @Override
+    protected void onDestroy() { web.destroy(); super.onDestroy(); }
+}

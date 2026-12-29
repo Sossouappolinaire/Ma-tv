@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+// Tous les fichiers restent à la racine du dépôt.
+// Ils sont copiés dans build/src au moment de la compilation.
+def src = layout.buildDirectory.dir('src').get().asFile
+delete src
+copy {
+    from projectDir
+    include '*.java'
+    into new File(src, 'java')
+}
+copy {
+    from projectDir
+    include 'AndroidManifest.xml'
+    into src
+}
+
+android {
+    namespace 'com.example.matv'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.example.matv'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile new File(src, 'AndroidManifest.xml')
+            java.srcDirs = [new File(src, 'java')]
+        }
+    }
+
+    // Clé fixe : Google reconnaît l'application d'une compilation à l'autre.
+    signingConfigs {
+        debug {
+            storeFile file('matv.keystore')
+            storeType 'PKCS12'
+            storePassword 'matv-signature'
+            keyAlias 'matv'
+            keyPassword 'matv-signature'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-ui:1.5.1'
+    implementation 'com.google.android.gms:play-services-auth:21.2.0'
+}

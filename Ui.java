@@ -1,0 +1,68 @@
+package com.example.matv;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.view.View;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+final class Ui {
+    static final int TXT = 0xFF1B1B1F, TXT2 = 0xFF6B6B73, JAUNE = 0xFFFFD54F, VIOLET = 0xFFC8143C;
+    static final int OR = 0xFFFFC400;
+
+    static void fenetre(Activity a) { a.requestWindowFeature(Window.FEATURE_NO_TITLE); }
+    static int dp(Context c, int v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
+    static GradientDrawable fond() { return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{Color.WHITE, 0xFFF7F7FA}); }
+    static GradientDrawable rond(int couleur, int rayon, Context c) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(couleur);
+        g.setCornerRadius(dp(c, rayon));
+        return g;
+    }
+    static TextView texte(Context c, String t, int taille, int couleur, boolean gras) {
+        TextView v = new TextView(c);
+        v.setText(t);
+        v.setTextSize(taille);
+        v.setTextColor(couleur);
+        if (gras) v.setTypeface(Typeface.DEFAULT_BOLD);
+        return v;
+    }
+    /** Bouton occupé : roue de progression et bouton bloqué. */
+    static void occupe(Button b, String texte) {
+        if (b.getTag() == null) b.setTag(b.getText());
+        b.setEnabled(false);
+        b.setText(texte);
+        android.graphics.drawable.Drawable d = new android.widget.ProgressBar(b.getContext()).getIndeterminateDrawable();
+        d.setBounds(0, 0, dp(b.getContext(), 22), dp(b.getContext(), 22));
+        b.setCompoundDrawables(d, null, null, null);
+        if (d instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) d).start();
+    }
+    static void libre(Button b) {
+        if (b.getTag() != null) b.setText((CharSequence) b.getTag());
+        b.setTag(null);
+        b.setCompoundDrawables(null, null, null, null);
+        b.setEnabled(true);
+    }
+    static void ajouter(LinearLayout parent, View v, int haut) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(parent.getContext(), haut);
+        parent.addView(v, lp);
+    }
+    static Button bouton(Context c, String t, int couleur) {
+        Button b = new Button(c);
+        b.setText(t);
+        b.setTextColor(Color.WHITE);
+        b.setBackground(rond(couleur, 12, c));
+        return b;
+    }
+    static Button boutonContour(Context c, String t, int couleur) {
+        Button b = bouton(c, t, 0x11000000);
+        b.setTextColor(couleur);
+        return b;
+    }
+}

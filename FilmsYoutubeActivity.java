@@ -1,0 +1,382 @@
+package com.example.matv;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.webkit.WebView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Scanner;
+
+/** Films YouTube : connexion au compte Google, import des vidéos, lecture avec le lecteur officiel. */
+public class FilmsYoutubeActivity extends Activity {
+
+    private static final int DEMANDE = 41;
+    private static final String API = "https://www.googleapis.com/youtube/v3/";
+
+    private final List<String> ids = new ArrayList<>();
+    private ArrayAdapter<CharSequence> liste;
+    private TextView etat;
+    private Button connecter, deconnecter;
+    private WebView lecteur;
+    private boolean attenteTv;
+    private String affiche = "";
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Ui.fenetre(this);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackground(Ui.fond());
+        page.setFitsSystemWindows(true);
+        Ui.ajouter(page, Ui.texte(this, "▶ Films YouTube", 22, Ui.TXT, true), 14);
+        connecter = Ui.bouton(this, "Importer depuis mon compte (facultatif)", 0xFFE53935);
+        connecter.setOnClickListener(v -> connecter(true));
+        Ui.ajouter(page, connecter, 10);
+        deconnecter = Ui.boutonContour(this, "Se déconnecter", Ui.VIOLET);
+        deconnecter.setOnClickListener(v -> deconnecter());
+        Ui.ajouter(page, deconnecter, 6);
+        majSession();
+        etat = Ui.texte(this, "", 14, Ui.TXT, false);
+        Ui.ajouter(page, etat, 8);
+        ListView vue = new ListView(this);
+        liste = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        vue.setAdapter(liste);
+        vue.setOnItemClickListener((p, v, pos, id) -> { vu(ids.get(pos)); lire(pos); });
+        Button tv = Ui.bouton(this, "📺 Regarder TV YouTube", Ui.VIOLET);
+        tv.setOnClickListener(v -> lire(0));
+        Ui.ajouter(page, tv, 8);
+        page.addView(vue, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(page);
+        afficher(getSharedPreferences("youtube", MODE_PRIVATE).getString("videos", "[]"));
+        attenteTv = getIntent().getBooleanExtra("tv", false);
+        demarrerTv();
+        boolean state_nul = b == null;
+        boolean demandee = state_nul && getIntent().getBooleanExtra("connexion", false);
+        if (demandee || connecte()) connecter(demandee);
+    }
+
+    /** Ouverture par le bouton « TV YouTube » : la lecture démarre dès qu'il y a des vidéos. */
+    private void demarrerTv() {
+        if (!attenteTv || ids.isEmpty()) return;
+        attenteTv = false;
+        lire(0);
+    }
+
+    private void connecter(boolean demandee) {
+        AuthorizationRequest demande = AuthorizationRequest.builder()
+                .setRequestedScopes(Collections.singletonList(
+                        new Scope("https://www.googleapis.com/auth/youtube.readonly")))
+                .build();
+        etat.setText("Connexion…");
+        Ui.occupe(connecter, "Connexion…");
+        Identity.getAuthorizationClient(this).authorize(demande)
+                .addOnSuccessListener(this, r -> {
+                    if (!r.hasResolution()) { importer(r.getAccessToken()); return; }
+                    if (!demandee) { Ui.libre(connecter); etat.setText("Google demande de confirmer : touchez le bouton d'importation."); return; }
+                    try {
+                        startIntentSenderForResult(r.getPendingIntent().getIntentSender(), DEMANDE, null, 0, 0, 0);
+                    } catch (Exception e) { echec(e); }
+                })
+                .addOnFailureListener(this, e -> { Ui.libre(connecter); if (demandee) echec(e); });
+    }
+
+    @Override
+    protected void onActivityResult(int code, int resultat, Intent data) {
+        super.onActivityResult(code, resultat, data);
+        if (code != DEMANDE) return;
+        try {
+            AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data);
+            importer(r.getAccessToken());
+        } catch (Exception e) { echec(e); }
+    }
+
+    private void echec(Exception e) {
+        Ui.libre(connecter);
+        Ui.libre(deconnecter);
+        etat.setText("⚠ Échec : " + e.getMessage());
+    }
+
+    private void importer(String jeton) {
+        getSharedPreferences("youtube", MODE_PRIVATE).edit().putBoolean("connecte", true).apply();
+        majSession();
+        Ui.occupe(connecter, "Importation…");
+        deconnecter.setEnabled(false);
+        etat.setText("Importation des vidéos…");
+        new Thread(() -> {
+            try {
+                JSONObject moi = lireJson("channels?part=contentDetails&mine=true", jeton);
+                JSONArray chaines = moi.optJSONArray("items");
+                if (chaines == null || chaines.length() == 0)
+                    chaines = new JSONArray();
+                JSONObject listes = chaines.length() == 0 ? new JSONObject()
+                        : chaines.getJSONObject(0).getJSONObject("contentDetails").getJSONObject("relatedPlaylists");
+                Map<String, String> videos = new LinkedHashMap<>();
+                // Mes vidéos mises en ligne, puis les vidéos aimées (500 maximum par liste)
+                Exception erreur = null;
+                for (String cle : new String[]{"uploads", "likes"}) try {
+                    String id = listes.optString(cle), suite = "";
+                    for (int n = 0; n < 10 && !id.isEmpty() && suite != null; n++) {
+                        JSONObject r = lireJson("playlistItems?part=snippet,status&maxResults=50&playlistId="
+                                + id + "&pageToken=" + suite, jeton);
+                        JSONArray items = r.getJSONArray("items");
+                        for (int i = 0; i < items.length(); i++) {
+                            JSONObject it = items.getJSONObject(i), s = it.getJSONObject("snippet");
+                            JSONObject st = it.optJSONObject("status");
+                            if (st != null && "private".equals(st.optString("privacyStatus"))) continue;
+                            videos.put(s.getJSONObject("resourceId").getString("videoId"), s.getString("title"));
+                        }
+                        suite = r.has("nextPageToken") ? r.getString("nextPageToken") : null;
+                        final int nombre = videos.size();
+                        runOnUiThread(() -> etat.setText("Importation… " + nombre + " vidéos"));
+                    }
+                } catch (Exception e) {
+                    erreur = e;
+                }
+                if (videos.isEmpty() && erreur != null) throw erreur;
+                JSONArray tout = assembler(videos, jeton);
+                getSharedPreferences("youtube", MODE_PRIVATE).edit().putString("videos", tout.toString()).putBoolean("connecte", true).apply();
+                runOnUiThread(() -> { Ui.libre(connecter); deconnecter.setEnabled(true); afficher(tout.toString()); demarrerTv(); });
+            } catch (Exception e) {
+                runOnUiThread(() -> echec(e));
+            }
+        }).start();
+    }
+
+    private boolean connecte() {
+        return getSharedPreferences("youtube", MODE_PRIVATE).getBoolean("connecte", false);
+    }
+
+    private void majSession() {
+        deconnecter.setVisibility(connecte() ? android.view.View.VISIBLE : android.view.View.GONE);
+    }
+
+    /** Ferme la session : retire l'accès chez Google et les vidéos du compte (les imports manuels restent). */
+    private void deconnecter() {
+        Ui.occupe(deconnecter, "Déconnexion…");
+        connecter.setEnabled(false);
+        AuthorizationRequest demande = AuthorizationRequest.builder()
+                .setRequestedScopes(Collections.singletonList(
+                        new Scope("https://www.googleapis.com/auth/youtube.readonly")))
+                .build();
+        Identity.getAuthorizationClient(this).authorize(demande)
+                .addOnSuccessListener(this, r -> {
+                    String jeton = r.getAccessToken();
+                    if (jeton != null) new Thread(() -> {
+                        try {
+                            HttpURLConnection c = (HttpURLConnection) new URL(
+                                    "https://oauth2.googleapis.com/revoke?token=" + jeton).openConnection();
+                            c.setRequestMethod("POST");
+                            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                            c.getResponseCode();
+                            c.disconnect();
+                        } catch (Exception ignore) { }
+                    }).start();
+                    fermerSession();
+                })
+                .addOnFailureListener(this, e -> fermerSession());
+    }
+
+    private void fermerSession() {
+        JSONArray garde = new JSONArray();
+        try {
+            JSONArray a = new JSONArray(affiche.isEmpty() ? "[]" : affiche);
+            for (int i = 0; i < a.length(); i++)
+                if (a.getJSONObject(i).optBoolean("m")) garde.put(a.getJSONObject(i));
+        } catch (Exception ignore) { }
+        getSharedPreferences("youtube", MODE_PRIVATE).edit()
+                .putString("videos", garde.toString()).putBoolean("connecte", false).apply();
+        Ui.libre(deconnecter);
+        connecter.setEnabled(true);
+        majSession();
+        afficher(garde.toString());
+    }
+
+    private static final String[][] CATEGORIES = {
+            {"IA", "film IA complet en français", ""},
+            {"Nigeria", "film nigérian complet en français", "&videoDuration=long"},
+            {"Ghana", "film ghanéen complet en français", "&videoDuration=long"},
+            {"Chine", "film chinois complet en français", "&videoDuration=long"}};
+
+    /** Nouveautés des catégories en tête, puis les vidéos du compte, puis les anciennes. */
+    private JSONArray assembler(Map<String, String> compte, String jeton) throws Exception {
+        android.content.SharedPreferences p = getSharedPreferences("youtube", MODE_PRIVATE);
+        JSONArray avant = new JSONArray(p.getString("videos", "[]"));
+        Map<String, JSONObject> anciens = new LinkedHashMap<>();
+        for (int i = 0; i < avant.length(); i++)
+            anciens.put(avant.getJSONObject(i).getString("id"), avant.getJSONObject(i));
+        Map<String, JSONObject> tout = new LinkedHashMap<>();
+
+        // Une recherche toutes les 6 heures au plus : le quota YouTube est limité
+        if (System.currentTimeMillis() - p.getLong("recherche", 0) > 6 * 3600_000L) {
+            java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
+            iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            String depuis = iso.format(new java.util.Date(System.currentTimeMillis() - 7 * 86400_000L));
+            boolean reussi = false;
+            for (String[] c : CATEGORIES) try {
+                JSONArray items = lireJson("search?part=snippet&type=video&order=date&maxResults=15&videoEmbeddable=true"
+                        + "&relevanceLanguage=fr&publishedAfter=" + depuis + c[2]
+                        + "&q=" + java.net.URLEncoder.encode(c[1], "UTF-8"), jeton).getJSONArray("items");
+                reussi = true;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    String id = it.getJSONObject("id").getString("videoId");
+                    if (anciens.containsKey(id)) continue;
+                    String titre = android.text.Html.fromHtml(it.getJSONObject("snippet").getString("title")).toString();
+                    tout.put(id, new JSONObject().put("id", id).put("titre", titre)
+                            .put("c", c[0]).put("m", true).put("n", true));
+                }
+            } catch (Exception ignore) { }
+            if (reussi) p.edit().putLong("recherche", System.currentTimeMillis()).apply();
+        }
+
+        for (Map.Entry<String, String> v : compte.entrySet()) {
+            JSONObject o = anciens.get(v.getKey());
+            if (o == null) o = new JSONObject().put("id", v.getKey()).put("titre", v.getValue())
+                    .put("n", !anciens.isEmpty());
+            tout.put(v.getKey(), o);
+        }
+        for (Map.Entry<String, JSONObject> a : anciens.entrySet())
+            if (a.getValue().optBoolean("m") && !tout.containsKey(a.getKey()) && tout.size() < 600)
+                tout.put(a.getKey(), a.getValue());
+        ajouterDurees(tout, jeton);
+        return new JSONArray(tout.values().toArray());
+    }
+
+    /** Ajoute la durée (« d », en secondes) aux vidéos qui ne l'ont pas encore. */
+    private void ajouterDurees(Map<String, JSONObject> tout, String jeton) {
+        List<String> manque = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : tout.entrySet())
+            if (!e.getValue().has("d")) manque.add(e.getKey());
+        java.util.regex.Pattern iso = java.util.regex.Pattern.compile("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?");
+        for (int i = 0; i < manque.size(); i += 50) try {
+            JSONArray items = lireJson("videos?part=contentDetails&id="
+                    + android.text.TextUtils.join(",", manque.subList(i, Math.min(i + 50, manque.size()))), jeton)
+                    .getJSONArray("items");
+            for (int j = 0; j < items.length(); j++) {
+                JSONObject it = items.getJSONObject(j);
+                java.util.regex.Matcher m = iso.matcher(it.getJSONObject("contentDetails").getString("duration"));
+                if (!m.matches()) continue;
+                int s = 0;
+                for (int k = 1; k <= 3; k++) s = s * 60 + (m.group(k) == null ? 0 : Integer.parseInt(m.group(k)));
+                tout.get(it.getString("id")).put("d", s);
+            }
+        } catch (Exception ignore) { }
+    }
+
+    /** La vidéo ouverte n'est plus « NEW ». */
+    private void vu(String id) {
+        try {
+            JSONArray a = new JSONArray(affiche);
+            for (int i = 0; i < a.length(); i++)
+                if (id.equals(a.getJSONObject(i).getString("id"))) a.getJSONObject(i).put("n", false);
+            getSharedPreferences("youtube", MODE_PRIVATE).edit().putString("videos", a.toString()).apply();
+            afficher(a.toString());
+        } catch (Exception ignore) { }
+    }
+
+    private static CharSequence libelle(JSONObject o) throws org.json.JSONException {
+        android.text.SpannableStringBuilder t = new android.text.SpannableStringBuilder();
+        if (o.optBoolean("n")) {
+            t.append(" NEW ");
+            t.setSpan(new android.text.style.BackgroundColorSpan(0xFF1E9E4A), 0, t.length(), 33);
+            t.setSpan(new android.text.style.ForegroundColorSpan(Color.WHITE), 0, t.length(), 33);
+            t.append("  ");
+        }
+        if (o.has("c")) t.append(o.getString("c") + " · ");
+        return t.append(o.getString("titre"));
+    }
+
+    private JSONObject lireJson(String chemin, String jeton) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(API + chemin).openConnection();
+        c.setRequestProperty("Authorization", "Bearer " + jeton);
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        try {
+            if (c.getResponseCode() != 200) throw new Exception("YouTube a répondu " + c.getResponseCode());
+            try (InputStream in = c.getInputStream(); Scanner s = new Scanner(in, "UTF-8")) {
+                return new JSONObject(s.useDelimiter("\\A").next());
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private void afficher(String json) {
+        affiche = json;
+        liste.clear();
+        ids.clear();
+        try {
+            JSONArray a = new JSONArray(json);
+            for (int i = 0; i < a.length(); i++) {
+                ids.add(a.getJSONObject(i).getString("id"));
+                liste.add(libelle(a.getJSONObject(i)));
+            }
+        } catch (Exception ignore) { }
+        etat.setText(ids.isEmpty() ? "Aucune vidéo importée." : ids.size() + " vidéos");
+    }
+
+    /** Lit la vidéo choisie puis enchaîne les suivantes, en boucle. Une vidéo non lisible est sautée. */
+    private void lire(int depart) {
+        if (ids.isEmpty() || lecteur != null) return;
+        lecteur = new WebView(this);
+        lecteur.setBackgroundColor(Color.BLACK);
+        lecteur.getSettings().setJavaScriptEnabled(true);
+        lecteur.getSettings().setDomStorageEnabled(true);
+        lecteur.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        String html = "<style>body{margin:0;background:#000}#p{width:100vw;height:100vh}</style><div id='p'></div>"
+                + "<script src='https://www.youtube.com/iframe_api'></script><script>"
+                + "var v=" + new JSONArray(ids) + ",i=" + depart + ",p,e=0;"
+                + "function suite(){i=(i+1)%v.length;p.loadVideoById(v[i]);}"
+                + "function onYouTubeIframeAPIReady(){p=new YT.Player('p',{videoId:v[i],"
+                + "playerVars:{autoplay:1,playsinline:1},events:{"
+                + "onStateChange:function(x){if(x.data==1)e=0;if(x.data==0)suite();},"
+                + "onError:function(){if(++e<v.length)suite();}}});}</script>";
+        lecteur.loadDataWithBaseURL("https://" + getPackageName(), html, "text/html", "UTF-8", null);
+        addContentView(lecteur, new LinearLayout.LayoutParams(-1, -1));
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (lecteur == null) { super.onBackPressed(); return; }
+        ((android.view.ViewGroup) lecteur.getParent()).removeView(lecteur);
+        lecteur.destroy();
+        lecteur = null;
+    }
+
+    @Override
+    protected void onPause() { super.onPause(); if (lecteur != null) lecteur.onPause(); }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (lecteur != null) lecteur.onResume();
+        else {
+            String json = getSharedPreferences("youtube", MODE_PRIVATE).getString("videos", "[]");
+            if (!json.equals(affiche)) afficher(json);
+        }
+    }
+}
