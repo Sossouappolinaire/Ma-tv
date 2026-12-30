@@ -32,6 +32,24 @@ final class Ui {
         if (gras) v.setTypeface(Typeface.DEFAULT_BOLD);
         return v;
     }
+    /** Logo de la chaîne : pastille « TV » suivie de « K » ou « Ce ». */
+    static void logo(LinearLayout parent, String nom) {
+        Context c = parent.getContext();
+        LinearLayout l = new LinearLayout(c);
+        l.setBackground(rond(0xFF15151B, 10, c));
+        l.setPadding(dp(c, 4), dp(c, 3), dp(c, 10), dp(c, 3));
+        l.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView tv = texte(c, "TV", 14, Color.WHITE, true);
+        tv.setBackground(rond(VIOLET, 7, c));
+        tv.setPadding(dp(c, 6), dp(c, 2), dp(c, 6), dp(c, 2));
+        l.addView(tv);
+        TextView n = texte(c, " " + nom, 18, OR, true);
+        l.addView(n);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(dp(c, 6), dp(c, 4), 0, dp(c, 4));
+        parent.addView(l, lp);
+    }
+
     /** Bouton occupé : roue de progression et bouton bloqué. */
     static void occupe(Button b, String texte) {
         if (b.getTag() == null) b.setTag(b.getText());

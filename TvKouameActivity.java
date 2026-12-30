@@ -65,7 +65,6 @@ import java.util.regex.Pattern;
 public class TvKouameActivity extends Activity {
 
     static final String BASE = "https://iptv-org.github.io/iptv/";
-    static final long TROIS_JOURS = 3L * 24 * 3600 * 1000;
 
     static class Chaine {
         String nom, url, texte, cc = "", logo = "";
@@ -92,7 +91,8 @@ public class TvKouameActivity extends Activity {
     GridView grille;
     Affiches adapter;
     LinearLayout commandes;
-    Spinner spPays;
+    Spinner spPays, spCat;
+    final List<String> categories = new ArrayList<>();      // "" = toutes
     EditText etRecherche;
     TextView tvInfo, tvEtat, tvScan;
     ProgressBar progres;
@@ -114,7 +114,7 @@ public class TvKouameActivity extends Activity {
         root.setPadding(p, p, p, p);
 
         ajouter(Ui.retour(this), 0);
-        ajouter(Ui.texte(this, "📺 TV Kouamé", 24, Ui.TXT, true), 6);
+        Ui.logo(root, "K");        // toujours visible, même en plein écran
 
         spPays = new Spinner(this);
         spPays.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -124,6 +124,15 @@ public class TvKouameActivity extends Activity {
             public void onNothingSelected(AdapterView<?> a) {}
         });
         ajouter(spPays, 8);
+
+        spCat = new Spinner(this);
+        spCat.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                filtrer();
+            }
+            public void onNothingSelected(AdapterView<?> a) {}
+        });
+        ajouter(spCat, 8);
 
         etRecherche = new EditText(this);
         etRecherche.setHint("Rechercher une chaîne…");
@@ -223,6 +232,7 @@ public class TvKouameActivity extends Activity {
             }
         });
 
+        chargerFrancais(this);
         chargerMarche();
         majPaysMarche();
         filtrer();
@@ -232,16 +242,15 @@ public class TvKouameActivity extends Activity {
         for (int i = 0; voulue != null && i < affichees.size(); i++)
             if (affichees.get(i).url.equals(voulue)) { direct = true; jouer(i); break; }
 
-        // Analyse automatique : première fois, reprise, ou liste de plus de 3 jours
+        // Analyse automatique : seulement la première fois, ou pour finir une analyse interrompue
         boolean fini = prefs.getBoolean("fini", false);
-        long age = System.currentTimeMillis() - prefs.getLong("date", 0);
         if (prefs.getBoolean("pause", false)) {
             tvScan.setText("⏸ Recherche en pause : " + nbMarche() + " chaînes qui marchent");
             bScan.setText("▶ Continuer");
-        } else if (!fini || age > TROIS_JOURS) {
+        } else if (!fini || nbMarche() == 0) {
             lancerScan();
         } else {
-            tvScan.setText("✅ Dernière analyse terminée : " + nbMarche() + " chaînes qui marchent");
+            tvScan.setText("✅ " + nbMarche() + " chaînes enregistrées");
             progres.setMax(1);
             progres.setProgress(1);
             bScan.setVisibility(View.GONE);
@@ -286,9 +295,100 @@ public class TvKouameActivity extends Activity {
         return getPackageManager().hasSystemFeature("android.hardware.touchscreen");
     }
 
+    // ---------- Catégories ----------
+
+    /** Catégories mises en avant, toujours en tête. */
+    static final String[] PRIORITE = {"🎬 Cinéma", "⚽ Sport", "💞 Novelas", "🅰 Chaînes A+"};
+
+    /** Catégorie d'après le nom affiché : « Nom  (Groupe iptv-org) ». */
+    static String categorie(String nom) {
+        String n = norm(nom), groupe = "";
+        Matcher m = Pattern.compile("\\s{2}\\(([^()]*)\\)$").matcher(n);
+        if (m.find()) {
+            groupe = m.group(1);
+            n = n.substring(0, m.start());
+        }
+        if (n.matches("a ?(\\+|plus\\b).*")) return PRIORITE[3];
+        if (n.matches(".*(novela|telenovela).*")) return PRIORITE[2];
+        if (groupe.equals("sports") || n.matches(".*\\bsports?\\b.*")) return PRIORITE[1];
+        if (groupe.equals("movies") || n.matches(".*\\b(cine|cinema|films?|movies?)\\b.*")) return PRIORITE[0];
+        switch (groupe) {
+            case "series": return "📺 Séries";
+            case "news": return "📰 Infos";
+            case "music": return "🎵 Musique";
+            case "religious": return "✝ Religion";
+            case "kids":
+            case "animation": return "🧒 Jeunesse";
+            case "documentary": return "🌍 Documentaires";
+            case "general":
+            case "entertainment": return "🎭 Général et divertissement";
+            default: return "📁 Autres";
+        }
+    }
+
+    /** Adresses des chaînes en français ou en fon, d'après les listes par langue d'iptv-org. */
+    static final Set<String> FRANCAIS = Collections.synchronizedSet(new HashSet<>());
+
+    static void chargerFrancais(android.content.Context c) {
+        try {
+            File f = new File(c.getFilesDir(), "francais.txt");
+            if (f.exists()) Collections.addAll(FRANCAIS, lire(f).split("\n"));
+        } catch (Exception ignore) { }
+    }
+
+    void majFrancais() {
+        StringBuilder sb = new StringBuilder();
+        for (String langue : new String[]{"fra", "fon"}) try {
+            String t = get(BASE + "languages/" + langue + ".m3u");
+            if (t != null) for (Chaine c : parser(t)) sb.append(c.url).append('\n');
+        } catch (Exception ignore) { }          // sans réseau : on garde l'ancienne liste
+        if (sb.length() == 0) return;
+        try { ecrire(new File(getFilesDir(), "francais.txt"), sb.toString()); } catch (Exception ignore) { }
+        Collections.addAll(FRANCAIS, sb.toString().split("\n"));
+    }
+
+    /** 0 pour une chaîne en français (liste par langue, ou pays francophone), 1 sinon. */
+    static int rangLangue(String url, String cc) {
+        if (FRANCAIS.contains(url)) return 0;
+        return !cc.isEmpty() && "BJ,TG,CI,NE,BF,SN,ML,GN,GA,CG,CD,FR".contains(cc) ? 0 : 1;
+    }
+
+    static int rangCategorie(String categorie) {
+        for (int i = 0; i < PRIORITE.length; i++) if (PRIORITE[i].equals(categorie)) return i;
+        return PRIORITE.length;
+    }
+
+    void majCategories() {
+        int pos = spCat.getSelectedItemPosition();
+        String choisie = pos >= 0 && pos < categories.size() ? categories.get(pos) : "";
+        java.util.Map<String, Integer> nb = new java.util.LinkedHashMap<>();
+        for (String c : PRIORITE) nb.put(c, 0);
+        int total;
+        synchronized (marche) {
+            total = marche.size();
+            for (Chaine c : marche) {
+                String k = categorie(c.nom);
+                nb.put(k, nb.containsKey(k) ? nb.get(k) + 1 : 1);
+            }
+        }
+        categories.clear();
+        categories.add("");
+        List<String> noms = new ArrayList<>();
+        noms.add("Toutes les catégories (" + total + ")");
+        for (java.util.Map.Entry<String, Integer> e : nb.entrySet()) {
+            categories.add(e.getKey());
+            noms.add(e.getKey() + " (" + e.getValue() + ")");
+        }
+        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, noms);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spCat.setAdapter(a);
+        spCat.setSelection(Math.max(0, categories.indexOf(choisie)));
+    }
+
     // ---------- Pays ----------
 
     void majPaysMarche() {
+        majCategories();
         String codeChoisi = "";
         int pos = spPays.getSelectedItemPosition();
         if (pos >= 0 && pos < paysMarche.size())
@@ -481,6 +581,20 @@ public class TvKouameActivity extends Activity {
         }).start();
     }
 
+    /** Retire de la liste les chaînes qui ne répondent plus. Sans internet, on garde tout. */
+    void retirer(Set<String> mortes) {
+        synchronized (marche) {
+            if (Collections.disjoint(urlsMarche, mortes)) return;
+        }
+        try { if (get(BASE + "countries/bj.m3u") == null) return; }
+        catch (Exception e) { return; }
+        synchronized (marche) {
+            for (int i = marche.size() - 1; i >= 0; i--)
+                if (mortes.contains(marche.get(i).url)) marche.remove(i);
+            urlsMarche.removeAll(mortes);
+        }
+    }
+
     void ajouterMarche(Chaine c) {
         synchronized (marche) {
             if (urlsMarche.add(c.url)) marche.add(c);
@@ -512,7 +626,7 @@ public class TvKouameActivity extends Activity {
             try {
                 File cache = new File(getFilesDir(), "index.m3u");
                 List<Chaine> tous = null;
-                int debut = prefs.getInt("index", 0);
+                int debut = prefs.getInt("index3", 0);
                 if (debut > 0 && !prefs.getBoolean("fini", false) && cache.exists()) {
                     tous = dedoublonner(parser(lire(cache)));
                     if (debut >= tous.size()) tous = null;
@@ -523,12 +637,16 @@ public class TvKouameActivity extends Activity {
                     if (t == null) throw new Exception("index introuvable");
                     ecrire(cache, t);
                     tous = dedoublonner(parser(t));
-                    synchronized (marche) { marche.clear(); urlsMarche.clear(); }
-                    prefs.edit().putInt("index", 0).putBoolean("fini", false).apply();
+                    prefs.edit().putInt("index3", 0).putBoolean("fini", false).apply();
                 }
+                if (debut == 0 || FRANCAIS.isEmpty()) majFrancais();
                 // Bénin, voisins et francophones testés en premier : résultats utiles plus vite
                 final String priorite = "BJ,TG,CI,NE,BF,SN,NG,GH,ML,CM,GA,CD,CG,GN,FR,BE,CH,CA";
-                Collections.sort(tous, (x, y) -> Integer.compare(rang(priorite, x.cc), rang(priorite, y.cc)));
+                Collections.sort(tous, (x, y) -> {
+                    int k = Integer.compare(rangCategorie(categorie(x.nom)), rangCategorie(categorie(y.nom)));
+                    if (k == 0) k = Integer.compare(rangLangue(x.url, x.cc), rangLangue(y.url, y.cc));
+                    return k != 0 ? k : Integer.compare(rang(priorite, x.cc), rang(priorite, y.cc));
+                });
                 final List<Chaine> aTester = tous;
                 final int total = aTester.size();
                 final AtomicInteger faits = new AtomicInteger(debut);
@@ -539,18 +657,23 @@ public class TvKouameActivity extends Activity {
                 while (i < total && !arret) {
                     int fin = Math.min(total, i + 240);
                     List<Callable<Void>> taches = new ArrayList<>();
+                    final Set<String> mortes = Collections.synchronizedSet(new HashSet<>());
                     for (int j = i; j < fin; j++) {
                         final Chaine c = aTester.get(j);
                         taches.add(() -> {
-                            if (!arret && testerFlux(c.url)) ajouterMarche(c);
+                            if (!arret) {
+                                if (testerFlux(c.url)) ajouterMarche(c);
+                                else mortes.add(c.url);
+                            }
                             int f = faits.incrementAndGet();
                             if (f % 10 == 0) runOnUiThread(() -> majScan(f, total));
                             return null;
                         });
                     }
                     pool.invokeAll(taches);
+                    if (!arret) retirer(mortes);
                     if (!arret) {
-                        prefs.edit().putInt("index", fin).apply();
+                        prefs.edit().putInt("index3", fin).apply();
                         sauver();
                         runOnUiThread(this::apresLot);
                         i = fin;
@@ -624,9 +747,11 @@ public class TvKouameActivity extends Activity {
     }
 
     static void ecrire(File f, String s) throws Exception {
-        FileOutputStream o = new FileOutputStream(f);
-        o.write(s.getBytes("UTF-8"));
-        o.close();
+        File temp = new File(f.getPath() + ".tmp" + Thread.currentThread().getId());
+        try (FileOutputStream o = new FileOutputStream(temp)) {
+            o.write(s.getBytes("UTF-8"));
+        }
+        if (!temp.renameTo(f)) throw new java.io.IOException("Enregistrement impossible");
     }
 
     static String versTsv(List<Chaine> l) {
@@ -674,15 +799,23 @@ public class TvKouameActivity extends Activity {
         String q = norm(etRecherche.getText().toString().trim());
         int pos = spPays.getSelectedItemPosition();
         String code = pos >= 0 && pos < paysMarche.size() ? paysMarche.get(pos)[1] : "";
+        int posCat = spCat.getSelectedItemPosition();
+        String voulue = posCat >= 0 && posCat < categories.size() ? categories.get(posCat) : "";
         List<Chaine> source;
         synchronized (marche) { source = new ArrayList<>(marche); }
         for (Chaine c : source) {
             if (!code.isEmpty() && !code.equalsIgnoreCase(c.cc)) continue;
             if (!q.isEmpty() && !c.texte.contains(q)) continue;
+            if (!voulue.isEmpty() && !voulue.equals(categorie(c.nom))) continue;
             affichees.add(c);
         }
-        // Bénin et voisins en tête, puis ordre alphabétique
+        // Par catégorie (cinéma, sport, novelas, A+ d'abord), puis Bénin et voisins, puis alphabétique
         Collections.sort(affichees, (x, y) -> {
+            String kx = categorie(x.nom), ky = categorie(y.nom);
+            int k = Integer.compare(rangCategorie(kx), rangCategorie(ky));
+            if (k == 0) k = kx.compareTo(ky);
+            if (k == 0) k = Integer.compare(rangLangue(x.url, x.cc), rangLangue(y.url, y.cc));
+            if (k != 0) return k;
             int r = Integer.compare(rang("BJ,TG,CI,NE,BF,SN,NG,GH", x.cc), rang("BJ,TG,CI,NE,BF,SN,NG,GH", y.cc));
             return r != 0 ? r : x.nom.compareToIgnoreCase(y.nom);
         });
@@ -722,15 +855,9 @@ public class TvKouameActivity extends Activity {
         jouer(i);
     }
 
-    final Runnable cacher = () -> { if (plein) { commandes.setVisibility(View.GONE); tvEtat.setVisibility(View.GONE); } };
-
-    /** Un toucher sur la vidéo : montre les boutons en plein écran, agrandit en petit écran. */
+    /** Un toucher sur la vidéo : réduit le plein écran, ou agrandit le petit écran. */
     void toucherVideo() {
-        if (mini) { afficherMode(PLEIN); return; }
-        commandes.removeCallbacks(cacher);
-        commandes.setVisibility(View.VISIBLE);
-        tvEtat.setVisibility(View.VISIBLE);
-        commandes.postDelayed(cacher, 4000);
+        afficherMode(plein ? MINI : PLEIN);
     }
 
     void fermerLecteur() {
@@ -745,7 +872,6 @@ public class TvKouameActivity extends Activity {
     void afficherMode(int mode) {
         plein = mode == PLEIN;
         mini = mode == MINI;
-        commandes.removeCallbacks(cacher);
         for (View v : cachables) v.setVisibility(mode == GRILLE ? View.VISIBLE : View.GONE);
         grille.setVisibility(plein ? View.GONE : View.VISIBLE);
         panneauScan.setVisibility(mode == GRILLE ? View.VISIBLE : View.GONE);
@@ -768,7 +894,7 @@ public class TvKouameActivity extends Activity {
     }
 
     void rechercherANouveau() {
-        prefs.edit().putInt("index", 0).putBoolean("fini", false).apply();
+        prefs.edit().putInt("index3", 0).putBoolean("fini", false).apply();
         lancerScan();
     }
 

@@ -150,7 +150,19 @@ public class MainActivity extends Activity {
         switch (categorie) {
             case "Point d'accord": return "🤝";
             case "Prédications LMTV": return "🙏";
-            case "Musique chrétienne": return "🎵";
+            case "Musique chrétienne":
+            case "URHC Chants": return "🎵";
+            case "URHC TV": return "📡";
+            case "En fon":
+            case "Bénin": return "🇧🇯";
+            case "Action": return "💥";
+            case "Vidéos françaises": return "🇫🇷";
+            case "Burkina": return "🇧🇫";
+            case "Côte d'Ivoire": return "🇨🇮";
+            case "Gabon": return "🇬🇦";
+            case "Sénégal": return "🇸🇳";
+            case "Cameroun": return "🇨🇲";
+            case "Togo": return "🇹🇬";
             case "Vidéos chrétiennes": return "✝";
             case "IA": return "🤖";
             case "Nigeria": return "🇳🇬";
@@ -170,6 +182,7 @@ public class MainActivity extends Activity {
     // ---------- Chaînes de TV Kouamé qui marchent ----------
 
     private void ajouterChaines() {
+        TvKouameActivity.chargerFrancais(this);
         List<String[]> chaines = new ArrayList<>();      // {nom, pays, adresse, logo}
         try (BufferedReader r = new BufferedReader(new InputStreamReader(
                 new FileInputStream(new File(getFilesDir(), "affiches.tsv")), "UTF-8"))) {
@@ -182,14 +195,27 @@ public class MainActivity extends Activity {
         final String ordre = "BJ,TG,CI,NE,BF,SN,NG,GH";
         Collections.sort(chaines, (x, y) -> {
             int a = x[1].isEmpty() ? -1 : ordre.indexOf(x[1]), b = y[1].isEmpty() ? -1 : ordre.indexOf(y[1]);
+            String kx = TvKouameActivity.categorie(x[0]), ky = TvKouameActivity.categorie(y[0]);
+            int k = Integer.compare(TvKouameActivity.rangCategorie(kx), TvKouameActivity.rangCategorie(ky));
+            if (k == 0) k = kx.compareTo(ky);
+            if (k == 0) k = Integer.compare(TvKouameActivity.rangLangue(x[2], x[1]),
+                    TvKouameActivity.rangLangue(y[2], y[1]));
+            if (k != 0) return k;
             int r = Integer.compare(a < 0 ? 1000 : a, b < 0 ? 1000 : b);
             return r != 0 ? r : x[0].compareToIgnoreCase(y[0]);
         });
         lignes.add("📺 TV Kouamé (" + chaines.size() + " chaînes)");
         if (chaines.isEmpty())
             lignes.add(new Info("Aucune chaîne pour l'instant. Touchez ici pour lancer la recherche.", TvKouameActivity.class));
-        for (int i = 0; i < chaines.size(); i += 3)
-            lignes.add(chaines.subList(i, Math.min(i + 3, chaines.size())).toArray(new String[0][]));
+        for (int i = 0; i < chaines.size(); ) {
+            String k = TvKouameActivity.categorie(chaines.get(i)[0]);
+            int fin = i;
+            while (fin < chaines.size() && k.equals(TvKouameActivity.categorie(chaines.get(fin)[0]))) fin++;
+            lignes.add(k + " (" + (fin - i) + ")");
+            for (; i < fin; i += 3)
+                lignes.add(chaines.subList(i, Math.min(i + 3, fin)).toArray(new String[0][]));
+            i = fin;
+        }
     }
 
     // ---------- Affichage ----------

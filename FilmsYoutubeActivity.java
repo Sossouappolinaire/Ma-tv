@@ -231,10 +231,24 @@ public class FilmsYoutubeActivity extends Activity {
     private static final String[][] CATEGORIES = {
             {"Vidéos chrétiennes", "film chrétien complet en français", ""},
             {"Musique chrétienne", "musique chrétienne louange adoration", "&videoCategoryId=10"},
-            {"IA", "film IA complet en français", ""},
+            {"IA", "film IA complet en français", "&videoDuration=long"},
+            {"IA", "vidéo chinoise IA en français", "&videoDuration=medium"},
+            {"Action", "film d'action complet en français VF", "&videoDuration=long"},
+            {"Vidéos françaises", "reportage divertissement en français", "&videoDuration=medium"},
+            {"Chine", "film chinois complet en français", "&videoDuration=long"},
+            {"Chine", "film chinois action arts martiaux complet VF", "&videoDuration=long"}};
+
+    /** Films locaux : trois pays à chaque recherche, à tour de rôle, pour ménager le quota. */
+    private static final String[][] PAYS = {
             {"Nigeria", "film nigérian complet en français", "&videoDuration=long"},
             {"Ghana", "film ghanéen complet en français", "&videoDuration=long"},
-            {"Chine", "film chinois complet en français", "&videoDuration=long"}};
+            {"Burkina", "film burkinabè complet en français", "&videoDuration=long"},
+            {"Côte d'Ivoire", "film ivoirien complet en français", "&videoDuration=long"},
+            {"Gabon", "film gabonais complet en français", "&videoDuration=long"},
+            {"Sénégal", "film sénégalais complet en français", "&videoDuration=long"},
+            {"Cameroun", "film camerounais complet en français", "&videoDuration=long"},
+            {"Bénin", "film béninois complet en français", "&videoDuration=long"},
+            {"Togo", "film togolais complet en français", "&videoDuration=long"}};
 
     /** Nouveautés des catégories en tête, puis les vidéos du compte, puis les anciennes. */
     private JSONArray assembler(Map<String, String> compte, String jeton) throws Exception {
@@ -245,31 +259,49 @@ public class FilmsYoutubeActivity extends Activity {
             anciens.put(avant.getJSONObject(i).getString("id"), avant.getJSONObject(i));
         Map<String, JSONObject> tout = new LinkedHashMap<>();
 
-        // Une recherche toutes les 6 heures au plus : le quota YouTube est limité
-        if (System.currentTimeMillis() - p.getLong("recherche2", 0) > 6 * 3600_000L) {
+        // Une recherche toutes les 12 heures au plus : le quota YouTube est limité
+        if (System.currentTimeMillis() - p.getLong("recherche5", 0) > 12 * 3600_000L) {
             java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
             iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
             String depuis = iso.format(new java.util.Date(System.currentTimeMillis() - 7 * 86400_000L));
+            String depuisFilms = iso.format(new java.util.Date(System.currentTimeMillis() - 30 * 86400_000L));
             boolean reussi = false;
             try {
                 ajouterLmtv(tout, anciens, jeton);
                 reussi = true;
             } catch (Exception ignore) { }
-            for (String[] c : CATEGORIES) try {
-                JSONArray items = lireJson("search?part=snippet&type=video&order=date&maxResults=15&videoEmbeddable=true"
-                        + "&relevanceLanguage=fr&publishedAfter=" + depuis + c[2]
+            try {
+                ajouterUrhc(tout, anciens, jeton);
+                reussi = true;
+            } catch (Exception ignore) { }
+            try {
+                ajouterFon(tout, anciens, jeton);
+                reussi = true;
+            } catch (Exception ignore) { }
+            java.util.List<String[]> recherches = new ArrayList<>(java.util.Arrays.asList(CATEGORIES));
+            int rang = p.getInt("pays", 0);
+            for (int k = 0; k < 3; k++) recherches.add(PAYS[(rang + k) % PAYS.length]);
+            boolean paysLus = false;
+            for (String[] c : recherches) try {
+                boolean local = java.util.Arrays.asList(PAYS).contains(c);
+                boolean films = local || c[2].contains("long");
+                JSONArray items = lireJson("search?part=snippet&type=video&videoEmbeddable=true&relevanceLanguage=fr&maxResults=" + (films ? 50 : 15)
+                        + (local ? "" : "&order=date&publishedAfter=" + (films ? depuisFilms : depuis)) + c[2]
                         + "&q=" + java.net.URLEncoder.encode(c[1], "UTF-8"), jeton).getJSONArray("items");
                 reussi = true;
+                if (local) paysLus = true;
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject it = items.getJSONObject(i);
                     String id = it.getJSONObject("id").getString("videoId");
                     if (anciens.containsKey(id)) continue;
                     String titre = android.text.Html.fromHtml(it.getJSONObject("snippet").getString("title")).toString();
+                    String annonce = titre + " " + it.getJSONObject("snippet").optString("description");
                     tout.put(id, new JSONObject().put("id", id).put("titre", titre)
-                            .put("c", c[0]).put("m", true).put("n", true));
+                            .put("c", c[0]).put("m", true).put("n", true).put("fr", francaisOuFon(annonce)));
                 }
             } catch (Exception ignore) { }
-            if (reussi) p.edit().putLong("recherche2", System.currentTimeMillis()).apply();
+            if (paysLus) p.edit().putInt("pays", (rang + 3) % PAYS.length).apply();
+            if (reussi) p.edit().putLong("recherche5", System.currentTimeMillis()).apply();
         }
 
         for (Map.Entry<String, String> v : compte.entrySet()) {
@@ -313,6 +345,70 @@ public class FilmsYoutubeActivity extends Activity {
                                 .put("c", c).put("m", true).put("n", true));
             }
             suite = r.has("nextPageToken") ? r.getString("nextPageToken") : null;
+        }
+    }
+
+    /** Chaîne officielle URHC TV (@urhctv-officiel, lien donné par urhctv.bj). */
+    private static final String URHC = "UURpMMeEr7fiLxJRSn6imegg";
+
+    /** Chants et vidéos des 200 dernières mises en ligne d'URHC TV. */
+    private void ajouterUrhc(Map<String, JSONObject> tout, Map<String, JSONObject> anciens, String jeton)
+            throws Exception {
+        String suite = "";
+        for (int n = 0; n < 4 && suite != null; n++) {
+            JSONObject r = lireJson("playlistItems?part=snippet&maxResults=50&playlistId=" + URHC
+                    + "&pageToken=" + suite, jeton);
+            JSONArray items = r.getJSONArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject s = items.getJSONObject(i).getJSONObject("snippet");
+                String id = s.getJSONObject("resourceId").getString("videoId");
+                String titre = s.getString("title");
+                String t = java.text.Normalizer.normalize(titre, java.text.Normalizer.Form.NFD)
+                        .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+                String c = enFon(t) ? "En fon" : t.matches(".*\\b(chorale|chants?|cantiques?|louanges?|adoration|musique|concert)\\b.*")
+                        ? "URHC Chants" : "URHC TV";
+                JSONObject ancien = anciens.get(id);
+                tout.put(id, ancien != null ? ancien.put("c", c)
+                        : new JSONObject().put("id", id).put("titre", titre)
+                                .put("c", c).put("m", true).put("n", true));
+            }
+            suite = r.has("nextPageToken") ? r.getString("nextPageToken") : null;
+        }
+    }
+
+    private static final String[] RECHERCHES_FON = {"prédication en fon Bénin", "chants chrétiens en fon Bénin",
+            "film béninois en langue fon"};
+
+    /** Vrai si le texte annonce du fon (« fon », « fɔn », « fongbé »). */
+    private static boolean enFon(String texte) {
+        String t = java.text.Normalizer.normalize(texte, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+        return t.matches("(?s).*(?<![a-z])f[oɔ]n(gbe)?(?![a-z]).*");
+    }
+
+    /** Vrai si le titre ou la description annonce du français ou du fon. */
+    private static boolean francaisOuFon(String texte) {
+        String t = java.text.Normalizer.normalize(texte, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+        return enFon(texte) || t.matches("(?s).*(francais|french|\\bvf\\b|film complet).*");
+    }
+
+    /** Vidéos en fon, sans limite de date : elles sont plus rares. Gardées seulement si le fon est annoncé. */
+    private void ajouterFon(Map<String, JSONObject> tout, Map<String, JSONObject> anciens, String jeton)
+            throws Exception {
+        for (String q : RECHERCHES_FON) {
+            JSONArray items = lireJson("search?part=snippet&type=video&maxResults=50&videoEmbeddable=true&q="
+                    + java.net.URLEncoder.encode(q, "UTF-8"), jeton).getJSONArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i), s = it.getJSONObject("snippet");
+                String id = it.getJSONObject("id").getString("videoId");
+                String titre = android.text.Html.fromHtml(s.getString("title")).toString();
+                if (!enFon(titre + " " + s.optString("description"))) continue;
+                JSONObject ancien = anciens.get(id);
+                tout.put(id, ancien != null ? ancien.put("c", "En fon")
+                        : new JSONObject().put("id", id).put("titre", titre)
+                                .put("c", "En fon").put("m", true).put("n", true).put("fr", true));
+            }
         }
     }
 

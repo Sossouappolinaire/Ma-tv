@@ -29,6 +29,8 @@ public class CelestinActivity extends Activity {
     private LecteurYoutube client;
     private ScrollView infos;
     private Button taille;
+    private LinearLayout barre;
+    private boolean toucheReduit;
     private boolean grand = true;
     private String joue = "", pub = "";
     private int erreurs;
@@ -60,10 +62,13 @@ public class CelestinActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.BLACK);
 
-        LinearLayout barre = new LinearLayout(this);
+        Ui.logo(page, "Ce");
+
+        barre = new LinearLayout(this);
+        barre.setVisibility(View.GONE);             // aucun bouton en plein écran
         Button retour = Ui.bouton(this, "← Retour", 0x99444444);
         retour.setOnClickListener(v -> finish());
-        taille = Ui.bouton(this, "🔽 Réduire", 0x99444444);
+        taille = Ui.bouton(this, "⛶ Plein écran", 0x99444444);
         taille.setOnClickListener(v -> redimensionner());
         barre.addView(retour);
         barre.addView(taille);
@@ -75,6 +80,13 @@ public class CelestinActivity extends Activity {
         lecteur.getSettings().setDomStorageEnabled(true);
         lecteur.getSettings().setMediaPlaybackRequiresUserGesture(false);
         lecteur.addJavascriptInterface(this, "tv");
+        // En plein écran, un toucher sur la vidéo la réduit
+        lecteur.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) toucheReduit = grand;
+            if (!toucheReduit) return false;
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) redimensionner();
+            return true;
+        });
         page.addView(lecteur, new LinearLayout.LayoutParams(-1, 0, 1));
 
         bandeau = Ui.texte(this, "", 16, Color.WHITE, true);
@@ -164,8 +176,9 @@ public class CelestinActivity extends Activity {
     /** Grand écran en paysage, ou petit écran avec le programme en dessous. */
     private void redimensionner() {
         grand = !grand;
-        taille.setText(grand ? "🔽 Réduire" : "⛶ Plein écran");
+        taille.setText("⛶ Plein écran");
         infos.setVisibility(grand ? View.GONE : View.VISIBLE);
+        barre.setVisibility(grand ? View.GONE : View.VISIBLE);
         lecteur.setLayoutParams(grand ? new LinearLayout.LayoutParams(-1, 0, 1)
                 : new LinearLayout.LayoutParams(-1, Ui.dp(this, 230)));
         setRequestedOrientation(grand ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE

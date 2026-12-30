@@ -72,25 +72,73 @@ final class Planning {
         return t;
     }
 
-    /** Ordre de passage : « Point d'accord » revient le plus souvent. */
-    private static final String[] ROTATION = {"Point d'accord", "Prédications LMTV", "Musique chrétienne",
-            "Film", "Point d'accord", "Vidéos chrétiennes", "Musique chrétienne", "Film"};
+    /** Ordre de passage : surtout des films, avec la Chine et l'IA. */
+    private static final String[] ROTATION = {"Point d'accord", "Film Action", "En fon",
+            "Film Afrique", "URHC Chants", "Film Chine", "Prédications LMTV", "Film IA", "Vidéos françaises",
+            "Film Afrique", "En fon", "Film Action", "URHC TV", "Film", "Musique chrétienne", "Film Chine",
+            "Vidéos Chine et IA", "Film Afrique", "Vidéos chrétiennes", "Film IA"};
 
     /** Groupe d'une vidéo dans la rotation, ou null si sa durée ne convient pas. */
     private static String groupe(JSONObject v) {
         String c = v.optString("c");
         int d = v.optInt("d");
-        boolean chretien = c.equals("Point d'accord") || c.equals("Prédications LMTV")
-                || c.equals("Musique chrétienne") || c.equals("Vidéos chrétiennes");
-        if (d > 4 * 3600 || d < (chretien ? 150 : 50 * 60)) return null;   // moins de 2 min 30 : « shorts »
-        return chretien ? c : "Film";
+        if (d > 4 * 3600 || d < 150) return null;        // moins de 2 min 30 : « shorts »
+        String unique = unique(v);
+        if (unique != null) return unique;
+        switch (c) {
+            case "Musique chrétienne":
+            case "Vidéos chrétiennes":
+            case "URHC Chants":
+            case "URHC TV":
+            case "En fon":
+            case "Vidéos françaises":
+                return c;
+            case "Action":
+                return d >= 50 * 60 ? "Film Action" : null;
+            case "Nigeria":
+            case "Ghana":
+            case "Burkina":
+            case "Côte d'Ivoire":
+            case "Gabon":
+            case "Sénégal":
+            case "Cameroun":
+            case "Bénin":
+            case "Togo":
+                return d >= 50 * 60 ? "Film Afrique" : null;
+            case "Chine":
+            case "IA":
+                if (d >= 50 * 60) return "Film " + c;
+                return d >= 5 * 60 ? "Vidéos Chine et IA" : null;
+            default:
+                return d >= 50 * 60 ? "Film" : null;
+        }
+    }
+
+    /** Émissions limitées à une seule diffusion par jour, ou null. */
+    private static String unique(JSONObject o) {
+        String titre = o.optString("titre").toLowerCase(Locale.ROOT).replace('’', '\'');
+        String c = o.optString("c");
+        if (c.equals("Point d'accord") || titre.contains("point d'accord")) return "Point d'accord";
+        return c.equals("Prédications LMTV") ? c : null;
     }
 
     /** Remplit la journée en alternant les catégories, sans jamais reprogrammer une vidéo. */
     static void completer(Context c) {
+        SharedPreferences regles = c.getSharedPreferences("planning", 0);
+        if (!regles.getBoolean("regles2", false)) {      // ancienne grille : on refait la suite
+            if (c.getSharedPreferences("celestin", 0).getBoolean("auto", true)) liberer(c);
+            regles.edit().putBoolean("regles2", true).apply();
+        }
         List<JSONObject> l = tout(c);
-        Set<String> pris = new HashSet<>();
-        for (JSONObject o : l) pris.add(o.optString("id"));
+        Set<String> pris = new HashSet<>(), dejaAujourdHui = new HashSet<>();
+        String aujourdHui = jour(System.currentTimeMillis());
+        int duJour = 0;
+        for (JSONObject o : l) {
+            pris.add(o.optString("id"));
+            if (!jour(o.optLong("h")).equals(aujourdHui)) continue;
+            duJour++;
+            if (unique(o) != null) dejaAujourdHui.add(unique(o));
+        }
         Calendar minuit = Calendar.getInstance();
         minuit.add(Calendar.DAY_OF_MONTH, 1);
         minuit.set(Calendar.HOUR_OF_DAY, 0);
@@ -109,12 +157,17 @@ final class Planning {
                 reserve.get(g).add(v);
             }
 
+        for (List<JSONObject> r : reserve.values())              // français et fon d'abord
+            Collections.sort(r, (x, y) -> Boolean.compare(y.optBoolean("fr"), x.optBoolean("fr")));
+
         boolean change = false;
         int vides = 0;
-        for (int tour = l.size(); t < minuit.getTimeInMillis() && vides < ROTATION.length; tour++) {
+        for (int tour = duJour; t < minuit.getTimeInMillis() && vides < ROTATION.length; tour++) {
             String g = ROTATION[tour % ROTATION.length];
             List<JSONObject> r = reserve.get(g);
-            int combien = g.equals("Musique chrétienne") ? 4 : 1;     // quelques chants à la suite
+            if (dejaAujourdHui.contains(g)) r = null;                 // une seule fois par jour
+            boolean chants = g.equals("Musique chrétienne") || g.equals("URHC Chants");
+            int combien = chants ? 4 : 1;                             // quelques chants à la suite
             boolean ajoute = false;
             while (combien-- > 0 && r != null && !r.isEmpty() && t < minuit.getTimeInMillis()) {
                 JSONObject v = r.remove(0);
@@ -123,6 +176,7 @@ final class Planning {
                     l.add(entree(v, t));
                     t += v.optInt("d") * 1000L;
                     change = ajoute = true;
+                    if (unique(v) != null) dejaAujourdHui.add(g);
                 } catch (Exception ignore) { }
             }
             vides = ajoute ? 0 : vides + 1;
