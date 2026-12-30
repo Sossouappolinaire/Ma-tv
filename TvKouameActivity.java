@@ -1,603 +1,704 @@
 package com.example.matv;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
-import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.FrameLayout;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import androidx.annotation.OptIn;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.MediaSource;
-import androidx.media3.exoplayer.source.MergingMediaSource;
-import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.PlayerView;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.text.SimpleDateFormat;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.text.Collator;
+import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/**
- * TV Kouamé : une chaîne « en direct » faite des vidéos Facebook de la base (titre, canal, durée).
- * Chaque jour à 00h00 (heure du Bénin), le SERVEUR fabrique tout seul le programme du jour (section 8 de
- * supabase_setup.sql). Le programme est CONTINU, 24 h sur 24 : un film qui finit à 00h34 est suivi du film suivant
- * à 00h34 (le film commencé la veille a un début négatif). Aucun film répété tant qu'il en reste d'inédits.
- * En arrivant à 01h07, on tombe au milieu du programme en cours, à la bonne minute, et le suivant démarre tout seul.
- * TV Kouamé s'ouvre directement en plein écran (un appui sur l'image ou « Retour » revient à la page).
- * L'écran montre le logo « TV K » et, en bas, le bandeau d'annonces défilant.
- * L'heure vient du serveur (pas du téléphone).
- */
-@OptIn(markerClass = UnstableApi.class)
+/** TV Kouamé : recherche de chaînes reprise de Tv-main, seules les chaînes qui marchent. */
 public class TvKouameActivity extends Activity {
 
-    private static final long JOUR_MS = 86_400_000L;
+    static final String BASE = "https://iptv-org.github.io/iptv/";
+    static final long TROIS_JOURS = 3L * 24 * 3600 * 1000;
 
-    private static final class Prog {
-        String titre, lien, canal, serie;
-        long dureeMs, debutMs;
-        int episode;
+    static class Chaine {
+        String nom, url, texte, cc = "";
     }
 
-    private final List<Prog> progs = new ArrayList<>();
-    private long totalMs = 0;
-    private long refServeurMs = 0, refAppareil = 0;     // heure du serveur (ms depuis minuit) à l'instant refAppareil
-    private long derniereSync = 0, dernierMaintenant = -1;
-    private String jourServeur = "", dernierBandeau = "", publicite = "";
+    final List<String[]> paysMarche = new ArrayList<>();   // {libellé, code}
+    final List<Chaine> affichees = new ArrayList<>();
+    final List<Chaine> marche = new ArrayList<>();         // chaînes vérifiées
+    volatile Chaine enLecture = null;
+    final Set<String> urlsMarche = new HashSet<>();
+    final List<View> cachables = new ArrayList<>();
 
-    private ExoPlayer player;
-    private PlayerView vue;
-    private TextView voile, etat, titreV, heure, suivant, programmeTxt, titreProgramme, logo, bandeau;
-    private ProgressBar barre;
-    private Button revoir, plein;
-    private FrameLayout zone;
-    private ScrollView infos;
-    private LinearLayout page, entete;
+    SharedPreferences prefs;
+    volatile boolean arret = false, scanEnCours = false;
+    boolean plein = false;
+    int courant = -1, hauteurVideo;
+    String nomActuel = "";
 
-    private final Handler h = new Handler(Looper.getMainLooper());
-    private final Runnable tickRun = this::tick;
-    private boolean actif = false, differe = false, pleinEcran = false, syncEnCours = false;
-    private long debutCourant = -1;
-    private int courant = -1, generation = 0, essaisProg = 0;
-    private FbLien.Direct directCourant = null;   // façons de lire le programme en cours
-    private int variante = 0;                      // laquelle on essaie (0 = la plus simple)
-    private String prefetch = "";
-
-    // ------------------------------------------------------------------ cycle de vie
+    ExoPlayer player;
+    PlayerView vue;
+    LinearLayout root, panneauScan;
+    ListView liste;
+    ArrayAdapter<String> adapter;
+    Spinner spPays;
+    EditText etRecherche;
+    TextView tvInfo, tvEtat, tvScan;
+    ProgressBar progres;
+    Button bScan;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.fenetre(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefs = getSharedPreferences("tvkouame_chaines", MODE_PRIVATE);
+        hauteurVideo = Ui.dp(this, 220);
 
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackground(Ui.fond());
-
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(Ui.fond());
+        root.setFitsSystemWindows(true);
         int p = Ui.dp(this, 14);
-        entete = new LinearLayout(this);
-        entete.setPadding(p, p, p, Ui.dp(this, 6));
-        entete.addView(Ui.texte(this, "📺 TV Kouamé", 22, Ui.TXT, true));
-        page.addView(entete);
+        root.setPadding(p, p, p, p);
+
+        ajouter(Ui.texte(this, "📺 TV Kouamé", 24, Ui.TXT, true), 0);
+
+        spPays = new Spinner(this);
+        spPays.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                filtrer();
+            }
+            public void onNothingSelected(AdapterView<?> a) {}
+        });
+        ajouter(spPays, 8);
+
+        etRecherche = new EditText(this);
+        etRecherche.setHint("Rechercher une chaîne…");
+        etRecherche.setSingleLine();
+        etRecherche.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b2, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b2, int c) {}
+            public void afterTextChanged(Editable e) { filtrer(); }
+        });
+        ajouter(etRecherche, 8);
+
+        panneauScan = new LinearLayout(this);
+        panneauScan.setOrientation(LinearLayout.VERTICAL);
+        panneauScan.setBackground(Ui.rond(0xFFF0F0F4, 14, this));
+        int q = Ui.dp(this, 10);
+        panneauScan.setPadding(q, q, q, q);
+        tvScan = Ui.texte(this, "", 13, Ui.TXT2, false);
+        progres = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progres.setProgressTintList(ColorStateList.valueOf(Ui.VIOLET));
+        bScan = Ui.bouton(this, "🔍 Analyser", Ui.VIOLET);
+        bScan.setOnClickListener(v -> {
+            if (scanEnCours) { arret = true; Ui.occupe(bScan, "Arrêt…"); }
+            else lancerScan();
+        });
+        panneauScan.addView(tvScan);
+        panneauScan.addView(progres, lp(-1, -2, 0f, 6, 0));
+        panneauScan.addView(bScan, lp(-1, -2, 0f, 6, 0));
+        root.addView(panneauScan, lp(-1, -2, 0f, 8, 0));
+
+        tvInfo = Ui.texte(this, "Chargement…", 13, Ui.TXT2, false);
+        ajouter(tvInfo, 8);
 
         vue = new PlayerView(this);
-        vue.setUseController(false);
-        vue.setBackgroundColor(Color.BLACK);
-        zone = new FrameLayout(this);
-        zone.setBackgroundColor(Color.BLACK);
-        zone.addView(vue, new FrameLayout.LayoutParams(-1, -1));
-        voile = Ui.texte(this, "Chargement du programme…", 15, Color.WHITE, true);
-        voile.setGravity(Gravity.CENTER);
-        voile.setBackgroundColor(0x99000000);
-        voile.setPadding(p, p, p, p);
-        zone.addView(voile, new FrameLayout.LayoutParams(-1, -1));
+        vue.setUseController(true);
+        vue.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);   // roue pendant la connexion
+        vue.setBackgroundColor(0xFF000000);
+        root.addView(vue, lp(-1, hauteurVideo, 0f, 8, 0));
 
-        // Logo de la chaîne (coin haut-droit, toujours visible)
-        logo = Ui.texte(this, "TV K", 15, Color.WHITE, true);
-        logo.setGravity(Gravity.CENTER);
-        logo.setBackground(Ui.rond(0xE6E91E63, 8, this));
-        logo.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
-        FrameLayout.LayoutParams lpLogo = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        lpLogo.setMargins(0, Ui.dp(this, 8), Ui.dp(this, 8), 0);
-        zone.addView(logo, lpLogo);
+        tvEtat = Ui.texte(this, "Choisissez une chaîne", 16, Ui.TXT, true);
+        tvEtat.setGravity(Gravity.CENTER);
+        ajouter(tvEtat, 8);
 
-        // Bandeau d'annonces défilant (bas de l'écran)
-        bandeau = Ui.texte(this, "", 13, Color.WHITE, true);
-        bandeau.setSingleLine(true);
-        bandeau.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-        bandeau.setMarqueeRepeatLimit(-1);
-        bandeau.setHorizontallyScrolling(true);
-        bandeau.setSelected(true);
-        bandeau.setBackgroundColor(0xCC8E0F3A);
-        bandeau.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
-        zone.addView(bandeau, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        page.addView(zone, new LinearLayout.LayoutParams(-1, Ui.dp(this, 230)));
+        LinearLayout commandes = new LinearLayout(this);
+        Button prec = Ui.bouton(this, "◀ Chaîne −", Ui.VIOLET);
+        Button pleinEcran = Ui.bouton(this, "⛶ Plein écran", Ui.TXT);
+        Button suiv = Ui.bouton(this, "Chaîne + ▶", Ui.VIOLET);
+        prec.setOnClickListener(v -> deplacer(-1));
+        suiv.setOnClickListener(v -> deplacer(1));
+        pleinEcran.setOnClickListener(v -> basculerPleinEcran());
+        commandes.addView(prec, lp(0, -2, 1f, 0, 0));
+        commandes.addView(pleinEcran, lp(0, -2, 1.3f, 0, 8));
+        commandes.addView(suiv, lp(0, -2, 1f, 0, 8));
+        ajouter(commandes, 8);
 
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(p, p, p, p);
+        liste = new ListView(this);
+        liste.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        liste.setDivider(new ColorDrawable(0x22000000));
+        liste.setDividerHeight(1);
+        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_activated_1);
+        liste.setAdapter(adapter);
+        liste.setOnItemClickListener((a, v, pos, id) -> jouer(pos));
+        root.addView(liste, lp(-1, 0, 1f, 8, 0));
+        cachables.add(liste);
 
-        etat = Ui.texte(this, "", 14, Ui.VIOLET, true);
-        titreV = Ui.texte(this, "", 18, Ui.TXT, true);
-        heure = Ui.texte(this, "", 13, Ui.TXT2, false);
-        barre = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        barre.setMax(1000);
-        suivant = Ui.texte(this, "", 14, Ui.TXT, false);
-        Ui.ajouter(c, etat, 0);
-        Ui.ajouter(c, titreV, 4);
-        Ui.ajouter(c, heure, 4);
-        Ui.ajouter(c, barre, 8);
-        Ui.ajouter(c, suivant, 8);
+        setContentView(root);
 
-        revoir = Ui.bouton(this, "⏮ Revoir depuis le début", Ui.VIOLET);
-        revoir.setOnClickListener(v -> basculerDifferePlusDirect());
-        Ui.ajouter(c, revoir, 12);
-        plein = Ui.boutonContour(this, "⛶ Plein écran", Ui.TXT);
-        plein.setOnClickListener(v -> basculerPlein());
-        Ui.ajouter(c, plein, 8);
-
-        titreProgramme = Ui.texte(this, "Programme du jour", 18, Ui.TXT, true);
-        Ui.ajouter(c, titreProgramme, 20);
-        programmeTxt = Ui.texte(this, "", 14, Ui.TXT2, false);
-        Ui.ajouter(c, programmeTxt, 8);
-
-        infos = new ScrollView(this);
-        infos.addView(c);
-        page.addView(infos, new LinearLayout.LayoutParams(-1, 0, 1f));
-        page.setFitsSystemWindows(true);
-        setContentView(page);
-
-        zone.setOnClickListener(v -> basculerPlein());   // un appui sur l'image : plein écran / retour à la page
-        basculerPlein();                                  // TV Kouamé s'ouvre directement en plein écran
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        actif = true;
-        if (player == null) creerLecteur();
-        differe = false;
-        debutCourant = -1;                 // on revient au direct, à la bonne minute
-        synchroniser(true);
-    }
-
-    @Override
-    protected void onPause() {
-        actif = false;
-        h.removeCallbacks(tickRun);
-        generation++;
-        if (player != null) player.pause();
-        super.onPause();
-    }
-
-    @Override
-    protected void onDestroy() {
-        h.removeCallbacksAndMessages(null);
-        if (player != null) {
-            player.release();
-            player = null;
-        }
-        super.onDestroy();
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (pleinEcran) basculerPlein();
-        else super.onBackPressed();
-    }
-
-    private void creerLecteur() {
         player = new ExoPlayer.Builder(this).build();
         vue.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
             public void onPlayerError(PlaybackException e) {
-                if (courant < 0 || courant >= progs.size()) return;
-                if (directCourant != null && variante + 1 < directCourant.variantes.size()) {   // autre façon de lire la même vidéo
-                    variante++;
-                    demarrer(directCourant, generation);
-                    return;
-                }
-                if (essaisProg == 0) {          // le lien Facebook a peut-être expiré : on le cherche à nouveau
-                    FbLien.oublier(progs.get(courant).lien);
-                    relancer(true);
-                } else {
-                    String detail = e.getErrorCodeName();
-                    Throwable cause = e.getCause();
-                    if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
-                        detail += ", http " + ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
-                    }
-                    voile("⚠ Ce programme ne peut pas être lu (" + detail + "). Le suivant démarre à l'heure prévue.");
-                }
+                tvEtat.setText(nomActuel + "\n⚠ Flux indisponible");
+                retirerSiMorte(enLecture);
             }
-
             @Override
-            public void onRenderedFirstFrame() {
-                voile(null);                    // l'image est là : on retire le message
-            }
-
-            @Override
-            public void onPlaybackStateChanged(int etat) {
-                if (etat == Player.STATE_BUFFERING) voile("⏳ Chargement de la vidéo…");
-                else if (etat == Player.STATE_READY) voile(null);
+            public void onPlaybackStateChanged(int s) {
+                if (s == Player.STATE_READY) {
+                    tvEtat.setText(nomActuel + "\n▶ En lecture");
+                }
+                else if (s == Player.STATE_BUFFERING) tvEtat.setText(nomActuel + "\nChargement…");
             }
         });
-    }
 
-    // ------------------------------------------------------------------ planning et heure
+        chargerMarche();
+        majPaysMarche();
+        filtrer();
 
-    /** Récupère le programme du jour (fabriqué par le serveur à 00h00) et l'heure du serveur. */
-    private void synchroniser(final boolean premiere) {
-        if (syncEnCours) return;
-        syncEnCours = true;
-        if (premiere) voile("Chargement du programme…");
-        new Thread(() -> {
-            final JSONObject j = Supabase.tvPlanning();
-            final long t0 = SystemClock.elapsedRealtime();
-            runOnUiThread(() -> {
-                syncEnCours = false;
-                if (!actif) return;
-                if (j == null) {
-                    if (progs.isEmpty()) voile("⚠ Programme indisponible. Vérifiez votre connexion internet. "
-                            + "(Le fichier tv_kouame_matv.sql doit avoir été exécuté dans Supabase.)");
-                    else h.postDelayed(tickRun, 1000);
-                    return;
-                }
-                List<Prog> nouv = new ArrayList<>();
-                long total = 0;
-                JSONArray a = j.optJSONArray("programmes");
-                for (int i = 0; a != null && i < a.length(); i++) {
-                    JSONObject o = a.optJSONObject(i);
-                    if (o == null || o.optLong("duree_ms", 0) <= 0) continue;
-                    Prog g = new Prog();
-                    g.titre = texte(o, "titre");
-                    g.lien = texte(o, "lien");
-                    g.canal = texte(o, "canal");
-                    g.serie = texte(o, "serie");
-                    g.dureeMs = o.optLong("duree_ms", 0);
-                    g.debutMs = o.has("debut_ms") ? o.optLong("debut_ms", total) : total;
-                    g.episode = o.optInt("episode", 0);
-                    if (g.lien.isEmpty()) continue;
-                    nouv.add(g);
-                    total = g.debutMs + g.dureeMs;
-                }
-                progs.clear();
-                progs.addAll(nouv);
-                totalMs = total;
-                jourServeur = j.optString("jour", "");
-                publicite = j.optString("publicite", "").trim();
-                refServeurMs = j.optLong("maintenant_ms", 0);
-                refAppareil = t0;
-                derniereSync = t0;
-                dernierMaintenant = -1;
-                tick();
-            });
-        }).start();
-    }
-
-    private static String texte(JSONObject o, String cle) {
-        String s = o.optString(cle, "");
-        return "null".equals(s) ? "" : s;
-    }
-
-    /** Heure du serveur, en ms depuis minuit (heure du Bénin). */
-    private long maintenant() {
-        return ((refServeurMs + (SystemClock.elapsedRealtime() - refAppareil)) % JOUR_MS + JOUR_MS) % JOUR_MS;
-    }
-
-    /** Programme en cours : {index, avancée dans ce programme (ms), heure de son début (ms depuis minuit)} ; null si rien ne passe. */
-    private long[] position(long now) {
-        for (int i = 0; i < progs.size(); i++) {
-            Prog g = progs.get(i);
-            if (now >= g.debutMs && now < g.debutMs + g.dureeMs) return new long[]{i, now - g.debutMs, g.debutMs};
-        }
-        return null;
-    }
-
-    // ------------------------------------------------------------------ boucle d'une seconde
-
-    private void tick() {
-        h.removeCallbacks(tickRun);
-        if (!actif) return;
-        long now = maintenant();
-
-        // minuit est passé : le serveur a fabriqué le programme du nouveau jour, on le récupère
-        if (dernierMaintenant >= 0 && now < dernierMaintenant - 60_000L) {
-            dernierMaintenant = -1;
-            synchroniser(false);
-            return;
-        }
-        dernierMaintenant = now;
-
-        majTitreProgramme();
-        if (progs.isEmpty() || totalMs <= 0) {
-            ecranAttente("📭 Pas encore de programme. Il se fabrique tout seul chaque jour à 00h00 "
-                    + "avec les films de « Films partagés ».");
-            majBandeau("📺 TV K · Nouveau programme chaque jour à 00h00 · Ajoutez vos films dans « Films partagés »");
-            h.postDelayed(() -> synchroniser(false), 15000);
-            return;
-        }
-
-        long[] p = position(now);
-        if (p == null) {                                     // ne devrait pas arriver : le programme couvre toute la journée
-            ecranAttente("📺 TV K\n\nLe programme se met à jour…");
-            etat.setText("⏳ Mise à jour du programme");
-            titreV.setText("TV K");
-            heure.setText("");
-            barre.setProgress(0);
-            suivant.setText("");
-            majBandeau("📺 TV K · Programme continu, 24 h sur 24 · Nouveau programme chaque jour à 00h00 (heure du Bénin)");
-            listeProgramme(-1);
-            h.postDelayed(() -> synchroniser(false), 5000);
-            return;
-        }
-
-        int idx = (int) p[0];
-        long off = p[1], debut = p[2];
-        courant = idx;
-
-        boolean enLecture = player != null && (player.getPlaybackState() == Player.STATE_READY
-                || player.getPlaybackState() == Player.STATE_BUFFERING);
-        boolean memeProgramme = debutCourant != -1 && jourMod(debut) == jourMod(debutCourant);
-        if (memeProgramme) debutCourant = debut;            // à minuit, même film : seul son début est recalculé
-        else if (!(differe && enLecture)) lancer(idx, debut, false);
-
-        majAffichage(idx, off, debut, now);
-
-        if (SystemClock.elapsedRealtime() - derniereSync > 10 * 60_000L) synchroniser(false);
-        h.postDelayed(tickRun, 1000);
-    }
-
-    /** Écran « TV K » sans lecture (pas de programme, ou fin de journée). */
-    private void ecranAttente(String t) {
-        if (player != null && player.getPlaybackState() != Player.STATE_IDLE) {
-            player.stop();
-            player.clearMediaItems();
-        }
-        debutCourant = -1;
-        voile(t);
-    }
-
-    private void lancer(int idx, long debut, boolean reessai) {
-        courant = idx;
-        debutCourant = debut;
-        differe = false;
-        variante = 0;
-        directCourant = null;
-        essaisProg = reessai ? 1 : 0;
-        final int gen = ++generation;
-        final Prog g = progs.get(idx);
-        listeProgramme(idx);
-        voile("📺 TV K · Chargement : " + titreDe(g) + "…");
-        FbLien.Direct d = FbLien.deja(g.lien);
-        if (d != null) {
-            demarrer(d, gen);
-            return;
-        }
-        new Thread(() -> {
-            final FbLien.Direct r = FbLien.resoudre(g.lien);
-            runOnUiThread(() -> {
-                if (gen != generation || !actif) return;
-                if (r == null) voile("⚠ Programme indisponible pour l'instant. Le suivant démarre à l'heure prévue.");
-                else demarrer(r, gen);
-            });
-        }).start();
-    }
-
-    private void relancer(boolean reessai) {
-        if (courant < 0 || courant >= progs.size()) return;
-        lancer(courant, debutCourant, reessai);
-    }
-
-    /** Lance la lecture à la minute exacte du direct (le temps de chargement est rattrapé). */
-    private void demarrer(FbLien.Direct d, int gen) {
-        if (gen != generation || !actif || player == null || courant < 0 || courant >= progs.size()) return;
-        Prog g = progs.get(courant);
-        long off = Math.max(0, maintenant() - debutCourant);
-        if (off >= g.dureeMs - 2000) {
-            voile("⏳ Fin du programme…");
-            return;
-        }
-        Map<String, String> entetes = new HashMap<>();
-        entetes.put("Referer", "https://www.facebook.com/");
-        DefaultHttpDataSource.Factory f = new DefaultHttpDataSource.Factory()
-                .setUserAgent(d.ua)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000)
-                .setDefaultRequestProperties(entetes);
-        directCourant = d;
-        String[] v = d.variantes.get(Math.min(variante, d.variantes.size() - 1));
-        ProgressiveMediaSource.Factory usine = new ProgressiveMediaSource.Factory(f);
-        MediaSource src = usine.createMediaSource(MediaItem.fromUri(v[0]));
-        if (v[1] != null) src = new MergingMediaSource(src, usine.createMediaSource(MediaItem.fromUri(v[1])));   // image et son séparés
-        player.setMediaSource(src, off < 3000 ? 0 : off);
-        player.prepare();
-        player.play();
-        voile("⏳ Chargement de la vidéo…");
-        final int g2 = gen;
-        vue.postDelayed(() -> {             // si rien ne démarre en 45 s : autre façon de lire, nouvelle tentative, puis message clair
-            if (g2 != generation || !actif || player == null || courant < 0 || courant >= progs.size()) return;
-            if (player.getPlaybackState() == Player.STATE_READY) return;
-            if (directCourant != null && variante + 1 < directCourant.variantes.size()) {
-                variante++;
-                demarrer(directCourant, g2);
-                return;
-            }
-            if (essaisProg == 0) {
-                FbLien.oublier(progs.get(courant).lien);
-                relancer(true);
-            } else {
-                voile("⚠ La vidéo ne démarre pas. Vérifiez votre connexion internet.");
-            }
-        }, 45000);
-    }
-
-    // ------------------------------------------------------------------ affichage
-
-    private void voile(String t) {
-        if (t == null) {
-            voile.setVisibility(View.GONE);
+        // Analyse automatique : première fois, reprise, ou liste de plus de 3 jours
+        boolean fini = prefs.getBoolean("fini", false);
+        long age = System.currentTimeMillis() - prefs.getLong("date", 0);
+        if (!fini || age > TROIS_JOURS) {
+            lancerScan();
         } else {
-            voile.setText(t);
-            voile.setVisibility(View.VISIBLE);
+            tvScan.setText("✅ Dernière analyse terminée : " + nbMarche() + " chaînes qui marchent");
+            progres.setMax(1);
+            progres.setProgress(1);
+            bScan.setText("🔍 Analyser à nouveau");
         }
     }
 
-    private String titreDe(Prog g) {
-        String t = g.titre.isEmpty() ? "Vidéo" : LienPlateforme.titreCourt(g.titre, 5);
-        if (!g.serie.isEmpty() || g.episode > 0) {
-            t = (g.serie.isEmpty() ? "" : g.serie + " · ") + (g.episode > 0 ? "Épisode " + g.episode + " · " : "") + t;
-        }
-        return t;
+    LinearLayout.LayoutParams lp(int l, int h, float poids, int haut, int gauche) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(l, h, poids);
+        p.topMargin = Ui.dp(this, haut);
+        p.leftMargin = Ui.dp(this, gauche);
+        return p;
     }
 
-    /** Heure du jour (0 à 24 h) d'un instant exprimé en ms depuis minuit, même négatif (film commencé la veille). */
-    private static long jourMod(long ms) {
-        return ((ms % JOUR_MS) + JOUR_MS) % JOUR_MS;
+    void ajouter(View v, int hautDp) {
+        root.addView(v, lp(-1, -2, 0f, hautDp, 0));
+        cachables.add(v);
     }
 
-    private static String hm(long ms) {
-        long m = (((ms % JOUR_MS) + JOUR_MS) % JOUR_MS) / 60000;
-        return String.format(Locale.FRANCE, "%02dh%02d", m / 60, m % 60);
-    }
-
-    /** « Programme du jour · mercredi 28 octobre » */
-    private void majTitreProgramme() {
-        String t = "Programme du jour";
-        try {
-            java.util.Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).parse(jourServeur);
-            if (d != null) t += " · " + new SimpleDateFormat("EEEE d MMMM", Locale.FRANCE).format(d);
-        } catch (Exception ignored) {}
-        if (!t.contentEquals(titreProgramme.getText())) titreProgramme.setText(t);
-    }
-
-    /** Le texte du bandeau n'est changé que s'il est différent (sinon le défilement repartirait à zéro). */
-    private void majBandeau(String t) {
-        if (t.equals(dernierBandeau)) return;
-        dernierBandeau = t;
-        bandeau.setText(t);
-        bandeau.setSelected(true);
-    }
-
-    private void majAffichage(int idx, long off, long debut, long now) {
-        Prog g = progs.get(idx);
-        long fin = debut + g.dureeMs;
-        Prog n = idx + 1 < progs.size() ? progs.get(idx + 1) : null;
-
-        etat.setText(differe ? "⏪ Vous regardez en différé" : "🔴 EN DIRECT · " + (g.canal.isEmpty() ? "Kouamé TV" : g.canal));
-        titreV.setText(titreDe(g));
-        heure.setText(hm(debut) + " → " + hm(fin) + " · " + Supabase.duree(g.dureeMs)
-                + " · reste " + Supabase.duree(Math.max(0, fin - now)));
-        long avance = off;
-        if (differe && player != null) avance = Math.max(0, player.getCurrentPosition());
-        barre.setProgress((int) Math.min(1000, avance * 1000 / g.dureeMs));
-        suivant.setText(n != null ? "À suivre à " + hm(fin) + " : " + titreDe(n)
-                : "Ce programme se termine à " + hm(fin) + " : le nouveau programme du jour enchaîne ensuite.");
-        revoir.setText(differe ? "🔴 Revenir en direct" : "⏮ Revoir depuis le début");
-
-        // bandeau d'annonces
-        StringBuilder b = new StringBuilder();
-        if (!publicite.isEmpty()) b.append("📢 ").append(publicite).append("   •   ");
-        b.append("📺 TV K · EN CE MOMENT : ").append(titreDe(g));
-        if (n != null) b.append("   •   À SUIVRE ").append(hm(fin)).append(" : ").append(titreDe(n));
-        if (idx + 2 < progs.size()) {
-            Prog n2 = progs.get(idx + 2);
-            b.append("   •   ENSUITE ").append(hm(n2.debutMs)).append(" : ").append(titreDe(n2));
-        }
-        b.append("   •   Nouveau programme chaque jour à 00h00 (heure du Bénin)   ");
-        majBandeau(b.toString());
-
-        if (!differe && player != null && player.getPlaybackState() == Player.STATE_ENDED) {
-            voile("⏳ " + (n != null ? "Prochain programme à " + hm(fin) + " : " + titreDe(n)
-                    : "Prochain programme à " + hm(fin)));
-        }
-        // on prépare le lien du programme suivant avant la fin
-        if (n != null && fin - now < 90_000 && FbLien.deja(n.lien) == null && !n.lien.equals(prefetch)) {
-            prefetch = n.lien;
-            final String lien = n.lien;
-            new Thread(() -> FbLien.resoudre(lien)).start();
-        }
-    }
-
-    /** Programme complet de la journée : ✓ déjà passé, ▶ en cours, • à venir. */
-    private void listeProgramme(int idxCourant) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < progs.size(); i++) {
-            Prog g = progs.get(i);
-            String marque = idxCourant < 0 ? "•" : (i < idxCourant ? "✓" : (i == idxCourant ? "▶" : "•"));
-            sb.append(marque).append(' ').append(g.debutMs < 0 ? "00h00" : hm(g.debutMs)).append("  ")
-                    .append(titreDe(g)).append(g.debutMs < 0 ? " (suite)" : "")
-                    .append(" (").append(Supabase.duree(g.dureeMs)).append(")\n");
-        }
-        programmeTxt.setText(sb.length() == 0 ? "—" : sb.toString());
-    }
-
-    // ------------------------------------------------------------------ boutons
-
-    private void basculerDifferePlusDirect() {
-        if (player == null || courant < 0) return;
-        if (differe) {
-            differe = false;
-            debutCourant = -1;              // le prochain tick relance le direct
-            tick();
-        } else {
-            differe = true;
-            if (player.getPlaybackState() == Player.STATE_READY) voile(null);
-            player.seekTo(0);
-            player.play();
-        }
-    }
-
-    private void basculerPlein() {
-        pleinEcran = !pleinEcran;
-        entete.setVisibility(pleinEcran ? View.GONE : View.VISIBLE);
-        infos.setVisibility(pleinEcran ? View.GONE : View.VISIBLE);
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) zone.getLayoutParams();
-        lp.height = pleinEcran ? -1 : Ui.dp(this, 230);
-        zone.setLayoutParams(lp);
-        setRequestedOrientation(pleinEcran ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        // barres du système masquées (vrai plein écran) ; un glissement depuis le bord les fait réapparaître un instant
-        getWindow().getDecorView().setSystemUiVisibility(pleinEcran
-                ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                : 0);
-        plein.setText(pleinEcran ? "⛶ Quitter le plein écran" : "⛶ Plein écran");
+    // Les boutons de volume changent de chaîne
+    @Override
+    public boolean onKeyDown(int code, KeyEvent e) {
+        if (code == KeyEvent.KEYCODE_CHANNEL_UP) { deplacer(1); return true; }
+        if (code == KeyEvent.KEYCODE_CHANNEL_DOWN) { deplacer(-1); return true; }
+        if (tactile() && code == KeyEvent.KEYCODE_VOLUME_UP) { deplacer(1); return true; }
+        if (tactile() && code == KeyEvent.KEYCODE_VOLUME_DOWN) { deplacer(-1); return true; }
+        return super.onKeyDown(code, e);
     }
 
     @Override
-    public void onWindowFocusChanged(boolean focus) {
-        super.onWindowFocusChanged(focus);
-        // les barres reviennent parfois (notification, volume) : on les recache
-        if (focus && pleinEcran) {
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    public boolean onKeyUp(int code, KeyEvent e) {
+        if (tactile() && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) return true;
+        return super.onKeyUp(code, e);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (plein) basculerPleinEcran();
+        else super.onBackPressed();
+    }
+
+    boolean tactile() {
+        return getPackageManager().hasSystemFeature("android.hardware.touchscreen");
+    }
+
+    // ---------- Pays ----------
+
+    void majPaysMarche() {
+        String codeChoisi = "";
+        int pos = spPays.getSelectedItemPosition();
+        if (pos >= 0 && pos < paysMarche.size())
+            codeChoisi = paysMarche.get(pos)[1];
+
+        java.util.Map<String, Integer> nb = new java.util.TreeMap<>();
+        int total;
+        synchronized (marche) {
+            total = marche.size();
+            for (Chaine c : marche) {
+                if (c.cc.isEmpty()) continue;
+                Integer n = nb.get(c.cc);
+                nb.put(c.cc, n == null ? 1 : n + 1);
+            }
         }
+        List<String[]> tmp = new ArrayList<>();
+        for (java.util.Map.Entry<String, Integer> e : nb.entrySet())
+            tmp.add(new String[]{nomPays(e.getKey()) + " (" + e.getValue() + ")", e.getKey()});
+        Collator col = Collator.getInstance(Locale.FRENCH);
+        Collections.sort(tmp, (x, y) -> col.compare(x[0], y[0]));
+
+        paysMarche.clear();
+        paysMarche.add(new String[]{"Tous les pays (" + total + ")", ""});
+        paysMarche.addAll(tmp);
+
+        List<String> noms = new ArrayList<>();
+        for (String[] x : paysMarche) noms.add(x[0]);
+        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, noms);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spPays.setAdapter(a);
+        for (int i = 0; i < paysMarche.size(); i++)
+            if (paysMarche.get(i)[1].equals(codeChoisi)) spPays.setSelection(i);
+    }
+
+    static String nomPays(String cc) {
+        String n = new Locale("", cc).getDisplayCountry(Locale.FRENCH);
+        return (n == null || n.isEmpty()) ? cc : n;
+    }
+
+    // ---------- Réseau ----------
+
+    String get(String adresse) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(adresse).openConnection();
+        c.setRequestProperty("User-Agent", "MaTV/1.0");
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(30000);
+        if (c.getResponseCode() == 404) return null;
+        BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String l;
+        while ((l = r.readLine()) != null) sb.append(l).append('\n');
+        r.close();
+        return sb.toString();
+    }
+
+    List<Chaine> parser(String m3u) {
+        List<Chaine> res = new ArrayList<>();
+        Pattern pg = Pattern.compile("group-title=\"([^\"]*)\"");
+        Pattern pi = Pattern.compile("tvg-id=\"([^\"]*)\"");
+        String nom = null, groupe = "", cc = "";
+        for (String l : m3u.split("\\r?\\n")) {
+            l = l.trim();
+            if (l.startsWith("#EXTINF")) {
+                int v = l.lastIndexOf(',');
+                nom = v >= 0 ? l.substring(v + 1).trim() : "Chaîne";
+                Matcher m = pg.matcher(l);
+                groupe = m.find() ? m.group(1).trim() : "";
+                cc = "";
+                Matcher mi = pi.matcher(l);
+                if (mi.find()) {
+                    String id = mi.group(1);
+                    int at = id.indexOf('@');
+                    String base = at >= 0 ? id.substring(0, at) : id;
+                    int dot = base.lastIndexOf('.');
+                    if (dot >= 0 && base.length() - dot - 1 == 2)
+                        cc = base.substring(dot + 1).toUpperCase(Locale.ROOT);
+                }
+            } else if (!l.isEmpty() && !l.startsWith("#") && nom != null) {
+                Chaine c = new Chaine();
+                c.nom = nom.isEmpty() ? "Chaîne" : nom;
+                c.url = l;
+                c.cc = cc;
+                c.texte = norm(c.nom);
+                if (!groupe.isEmpty()) c.nom = c.nom + "  (" + groupe.split(";")[0] + ")";
+                res.add(c);
+                nom = null;
+            }
+        }
+        return res;
+    }
+
+    static String norm(String s) {
+        return Normalizer.normalize(s, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+    }
+
+    // ---------- Analyse automatique des chaînes qui marchent ----------
+
+    boolean testerFlux(String adresse) {
+        return testerFlux(adresse, 0);
+    }
+
+    /** Vrai seulement si des données vidéo arrivent : pour une liste HLS, on descend jusqu'au segment. */
+    boolean testerFlux(String adresse, int niveau) {
+        HttpURLConnection c = null;
+        try {
+            String u = adresse;
+            for (int k = 0; k < 4; k++) {
+                c = (HttpURLConnection) new URL(u).openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13)");
+                int code = c.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect();
+                    if (loc == null) return false;
+                    u = new URL(new URL(u), loc).toString();
+                    continue;
+                }
+                if (code != 200) return false;
+                String type = c.getContentType();
+                type = type == null ? "" : type.toLowerCase(Locale.ROOT);
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[2048];
+                    int n = in.read(buf);
+                    if (n <= 0) return false;
+                    String tete = new String(buf, 0, n, "UTF-8").trim();
+                    if (!tete.startsWith("#EXTM3U")) {
+                        if (tete.startsWith("<")) return false;          // page web d'erreur
+                        return type.startsWith("video/") || type.startsWith("audio/")
+                                || type.contains("octet-stream") || type.contains("mp2t")
+                                || niveau > 0;                           // segment d'une liste
+                    }
+                    // Liste HLS : on la lit en entier (limitée à 256 Ko)
+                    java.io.ByteArrayOutputStream tout = new java.io.ByteArrayOutputStream();
+                    do { tout.write(buf, 0, n); }
+                    while (tout.size() < 262144 && (n = in.read(buf)) > 0);
+                    if (niveau >= 2) return false;
+                    String suivant = suivantHls(tout.toString("UTF-8"));
+                    return suivant != null
+                            && testerFlux(new URL(new URL(u), suivant).toString(), niveau + 1);
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** Première variante d'une liste principale, sinon le dernier segment (le plus récent). */
+    static String suivantHls(String liste) {
+        boolean principale = liste.contains("#EXT-X-STREAM-INF");
+        String choix = null;
+        for (String l : liste.split("\\r?\\n")) {
+            l = l.trim();
+            if (l.isEmpty() || l.startsWith("#")) continue;
+            choix = l;
+            if (principale) break;
+        }
+        return choix;
+    }
+
+    /** Chaîne qui ne démarre pas : retirée, seulement si internet fonctionne. */
+    void retirerSiMorte(Chaine c) {
+        if (c == null) return;
+        new Thread(() -> {
+            try { if (get(BASE + "countries/bj.m3u") == null) return; }
+            catch (Exception e) { return; }
+            if (testerFlux(c.url)) return;
+            synchronized (marche) {
+                for (int i = marche.size() - 1; i >= 0; i--)
+                    if (marche.get(i).url.equals(c.url)) marche.remove(i);
+                urlsMarche.remove(c.url);
+            }
+            sauver();
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                majPaysMarche();
+                filtrer();
+                Toast.makeText(this, "Chaîne retirée : elle ne marche plus", Toast.LENGTH_SHORT).show();
+            });
+        }).start();
+    }
+
+    void ajouterMarche(Chaine c) {
+        synchronized (marche) {
+            if (urlsMarche.add(c.url)) marche.add(c);
+        }
+    }
+
+    int nbMarche() {
+        synchronized (marche) { return marche.size(); }
+    }
+
+    List<Chaine> dedoublonner(List<Chaine> l) {
+        Set<String> vus = new HashSet<>();
+        List<Chaine> r = new ArrayList<>();
+        for (Chaine c : l) if (vus.add(c.url)) r.add(c);
+        return r;
+    }
+
+    void lancerScan() {
+        if (scanEnCours) return;
+        scanEnCours = true;
+        arret = false;
+        bScan.setText("⏹ Arrêter");
+        tvScan.setText("Préparation de l'analyse…");
+        progres.setIndeterminate(true);   // barre animée pendant le téléchargement de la liste
+        new Thread(() -> {
+            boolean termine = false;
+            try {
+                File cache = new File(getFilesDir(), "index.m3u");
+                List<Chaine> tous = null;
+                int debut = prefs.getInt("index", 0);
+                if (debut > 0 && !prefs.getBoolean("fini", false) && cache.exists()) {
+                    tous = dedoublonner(parser(lire(cache)));
+                    if (debut >= tous.size()) tous = null;
+                }
+                if (tous == null) {
+                    debut = 0;
+                    String t = get(BASE + "index.m3u");     // liste fraîche : nouvelles chaînes incluses
+                    if (t == null) throw new Exception("index introuvable");
+                    ecrire(cache, t);
+                    tous = dedoublonner(parser(t));
+                    synchronized (marche) { marche.clear(); urlsMarche.clear(); }
+                    prefs.edit().putInt("index", 0).putBoolean("fini", false).apply();
+                }
+                // Bénin, voisins et francophones testés en premier : résultats utiles plus vite
+                final String priorite = "BJ,TG,CI,NE,BF,SN,NG,GH,ML,CM,GA,CD,CG,GN,FR,BE,CH,CA";
+                Collections.sort(tous, (x, y) -> Integer.compare(rang(priorite, x.cc), rang(priorite, y.cc)));
+                final List<Chaine> aTester = tous;
+                final int total = aTester.size();
+                final AtomicInteger faits = new AtomicInteger(debut);
+                runOnUiThread(() -> majScan(faits.get(), total));
+
+                ExecutorService pool = Executors.newFixedThreadPool(24);
+                int i = debut;
+                while (i < total && !arret) {
+                    int fin = Math.min(total, i + 240);
+                    List<Callable<Void>> taches = new ArrayList<>();
+                    for (int j = i; j < fin; j++) {
+                        final Chaine c = aTester.get(j);
+                        taches.add(() -> {
+                            if (!arret && testerFlux(c.url)) ajouterMarche(c);
+                            int f = faits.incrementAndGet();
+                            if (f % 10 == 0) runOnUiThread(() -> majScan(f, total));
+                            return null;
+                        });
+                    }
+                    pool.invokeAll(taches);
+                    if (!arret) {
+                        prefs.edit().putInt("index", fin).apply();
+                        sauver();
+                        runOnUiThread(this::apresLot);
+                        i = fin;
+                    }
+                }
+                pool.shutdownNow();
+                termine = !arret && i >= total;
+                if (termine)
+                    prefs.edit().putBoolean("fini", true)
+                            .putLong("date", System.currentTimeMillis()).apply();
+            } catch (Exception ignored) {
+            }
+            sauver();
+            final boolean ok = termine;
+            runOnUiThread(() -> finScan(ok));
+        }).start();
+    }
+
+    static int rang(String priorite, String cc) {
+        int i = cc.isEmpty() ? -1 : priorite.indexOf(cc);
+        return i < 0 ? 1000 : i;
+    }
+
+    void majScan(int faits, int total) {
+        progres.setIndeterminate(false);
+        tvScan.setText("Analyse " + (total > 0 ? faits * 100 / total : 0) + " % : " + faits + " / " + total + "  ·  "
+                + nbMarche() + " chaînes qui marchent");
+        progres.setMax(total);
+        progres.setProgress(faits);
+    }
+
+    void apresLot() {
+        if (courant < 0) {
+            majPaysMarche();
+            filtrer();
+        }
+    }
+
+    void finScan(boolean termine) {
+        scanEnCours = false;
+        Ui.libre(bScan);
+        progres.setIndeterminate(false);
+        if (termine) {
+            tvScan.setText("✅ Analyse terminée : " + nbMarche() + " chaînes qui marchent");
+            bScan.setText("🔍 Analyser à nouveau");
+        } else if (arret) {
+            tvScan.setText("⏸ Analyse en pause : " + nbMarche() + " chaînes qui marchent");
+            bScan.setText("▶ Reprendre l'analyse");
+        } else {
+            tvScan.setText("⚠ Analyse interrompue (réseau ?) : " + nbMarche() + " chaînes trouvées");
+            bScan.setText("▶ Reprendre l'analyse");
+        }
+        apresLot();
+    }
+
+    // ---------- Sauvegarde locale de la liste ----------
+
+    static String lire(File f) throws Exception {
+        BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String l;
+        while ((l = r.readLine()) != null) sb.append(l).append('\n');
+        r.close();
+        return sb.toString();
+    }
+
+    static void ecrire(File f, String s) throws Exception {
+        FileOutputStream o = new FileOutputStream(f);
+        o.write(s.getBytes("UTF-8"));
+        o.close();
+    }
+
+    static String versTsv(List<Chaine> l) {
+        StringBuilder sb = new StringBuilder();
+        for (Chaine c : l)
+            sb.append(c.nom.replace('\t', ' ')).append('\t').append(c.cc)
+                    .append('\t').append(c.url).append('\n');
+        return sb.toString();
+    }
+
+    void sauver() {
+        try {
+            String t;
+            synchronized (marche) { t = versTsv(marche); }
+            ecrire(new File(getFilesDir(), "marche.tsv"), t);
+        } catch (Exception ignored) {}
+    }
+
+    void lireTsv(String nomFichier) {
+        try {
+            File f = new File(getFilesDir(), nomFichier);
+            if (!f.exists()) return;
+            for (String l : lire(f).split("\n")) {
+                String[] t = l.split("\t");
+                if (t.length < 3) continue;
+                Chaine c = new Chaine();
+                c.nom = t[0];
+                c.cc = t[1];
+                c.url = t[2];
+                c.texte = norm(c.nom);
+                ajouterMarche(c);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void chargerMarche() {
+        lireTsv("marche.tsv");
+    }
+
+    // ---------- Liste affichée ----------
+
+    void filtrer() {
+        affichees.clear();
+        String q = norm(etRecherche.getText().toString().trim());
+        int pos = spPays.getSelectedItemPosition();
+        String code = pos >= 0 && pos < paysMarche.size() ? paysMarche.get(pos)[1] : "";
+        List<Chaine> source;
+        synchronized (marche) { source = new ArrayList<>(marche); }
+        for (Chaine c : source) {
+            if (!code.isEmpty() && !code.equalsIgnoreCase(c.cc)) continue;
+            if (!q.isEmpty() && !c.texte.contains(q)) continue;
+            affichees.add(c);
+        }
+        Collections.sort(affichees, (x, y) -> x.nom.compareToIgnoreCase(y.nom));
+
+        tvInfo.setText(source.isEmpty()
+                ? "Aucune chaîne vérifiée pour l'instant"
+                : affichees.size() + " chaîne(s) vérifiée(s)");
+
+        adapter.clear();
+        for (Chaine c : affichees)
+            adapter.add(c.nom + (!c.cc.isEmpty() ? "  · " + nomPays(c.cc) : ""));
+        courant = -1;
+    }
+
+    // ---------- Lecture ----------
+
+    void jouer(int i) {
+        if (i < 0 || i >= affichees.size()) return;
+        courant = i;
+        liste.setItemChecked(i, true);
+        liste.smoothScrollToPosition(i);
+        Chaine c = affichees.get(i);
+        enLecture = c;
+        nomActuel = c.nom;
+        tvEtat.setText(nomActuel + "\nConnexion…");
+        if (plein) Toast.makeText(this, c.nom, Toast.LENGTH_SHORT).show();
+        player.setMediaItem(MediaItem.fromUri(c.url));
+        player.prepare();
+        player.play();
+    }
+
+    void deplacer(int sens) {
+        if (affichees.isEmpty()) {
+            Toast.makeText(this, "Aucune chaîne pour l'instant", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int n = affichees.size();
+        int i = courant < 0 ? (sens > 0 ? 0 : n - 1) : (courant + sens + n) % n;
+        jouer(i);
+    }
+
+    void basculerPleinEcran() {
+        plein = !plein;
+        int vis = plein ? View.GONE : View.VISIBLE;
+        for (View v : cachables) v.setVisibility(vis);
+        if (plein) panneauScan.setVisibility(View.GONE);
+        else panneauScan.setVisibility(View.VISIBLE);
+        vue.setLayoutParams(plein ? new LinearLayout.LayoutParams(-1, -1)
+                                  : lp(-1, hauteurVideo, 0f, 8, 0));
+        int p = plein ? 0 : Ui.dp(this, 14);
+        root.setPadding(p, p, p, p);
+        setRequestedOrientation(plein ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                      : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        getWindow().getDecorView().setSystemUiVisibility(plein
+                ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                : 0);
+    }
+
+    @Override
+    protected void onStop() {
+        if (player != null) player.pause();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        arret = true;
+        sauver();
+        if (player != null) { player.release(); player = null; }
+        super.onDestroy();
     }
 }

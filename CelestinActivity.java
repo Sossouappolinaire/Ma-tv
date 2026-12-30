@@ -25,6 +25,7 @@ public class CelestinActivity extends Activity {
     private String pub = "";
     private TextView bandeau;
     private WebView lecteur;
+    private LecteurYoutube client;
     private TextView entete, liste;
     private android.widget.ScrollView infos;
     private android.widget.Button taille;
@@ -96,7 +97,7 @@ public class CelestinActivity extends Activity {
                 + "playerVars:{autoplay:1,playsinline:1},events:{"
                 + "onStateChange:function(x){if(x.data==1)e=0;if(x.data==0)suite();},"
                 + "onError:function(){if(++e<v.length)suite();}}});}</script>";
-        lecteur.loadDataWithBaseURL("https://" + getPackageName(), html, "text/html", "UTF-8", null);
+        client = LecteurYoutube.charger(lecteur, "https://" + getPackageName(), html);
     }
 
     /** Appelé par le lecteur à chaque changement de vidéo : met le bandeau à jour. */
@@ -155,5 +156,11 @@ public class CelestinActivity extends Activity {
     protected void onDestroy() {
         if (lecteur != null) lecteur.destroy();
         super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (client != null && client.retour(lecteur)) return;
+        super.onBackPressed();
     }
 }

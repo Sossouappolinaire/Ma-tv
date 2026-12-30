@@ -31,12 +31,12 @@ public class SettingsActivity extends Activity {
         input.setHint("https://exemple.com/playlist.m3u");
         input.setText(getSharedPreferences("matv", MODE_PRIVATE).getString("sources", ""));
 
-        Button save = new Button(this);
-        save.setText("Enregistrer et importer");
+        Button save = Ui.bouton(this, "💾 Enregistrer et importer", Ui.VIOLET);
         save.setOnClickListener(v -> {
             getSharedPreferences("matv", MODE_PRIVATE).edit()
                     .putString("sources", input.getText().toString().trim())
                     .apply();
+            android.widget.Toast.makeText(this, "✅ Enregistré", android.widget.Toast.LENGTH_SHORT).show();
             finish();
         });
 

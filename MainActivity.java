@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
             TextView t = Ui.texte(this, noms[i], 12, i == 0 ? Ui.VIOLET : Ui.TXT2, true);
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, p / 2, 0, p / 2);
+            Ui.tactile(t);
             Class<?> c = ecrans[i];
             if (c != null) t.setOnClickListener(v -> startActivity(new Intent(this, c)));
             bas.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
@@ -92,6 +93,7 @@ public class MainActivity extends Activity {
                 int p = Ui.dp(this, 12);
                 t.setPadding(p, p, p, p);
                 t.setBackground(Ui.rond(0xFFF0F0F4, 14, this));
+                Ui.tactile(t);
                 t.setOnClickListener(v -> startActivity(new Intent(this, CelestinActivity.class)));
                 Ui.ajouter(recents, t, 6);
             }
@@ -109,6 +111,7 @@ public class MainActivity extends Activity {
     private TextView tuile(String icone, String nom, Class<?> ecran, boolean tv) {
         TextView t = Ui.texte(this, icone + "\n" + nom, 12, Ui.TXT, true);
         t.setGravity(Gravity.CENTER);
+        Ui.tactile(t);
         t.setOnClickListener(v -> startActivity(new Intent(this, ecran).putExtra("tv", tv)));
         return t;
     }

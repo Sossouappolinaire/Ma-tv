@@ -62,7 +62,7 @@ public class YoutubeActivity extends Activity {
                 String adresse = "https://www.youtube.com/oembed?format=json&url="
                         + URLEncoder.encode("https://www.youtube.com/watch?v=" + id, "UTF-8");
                 String titre;
-                try (Scanner s = new Scanner(new URL(adresse).openStream(), "UTF-8")) {
+                try (Scanner s = new Scanner(flux(adresse), "UTF-8")) {
                     titre = new JSONObject(s.useDelimiter("\\A").next()).getString("title");
                 }
                 runOnUiThread(() -> { Ui.libre(importer); enregistrer(id, titre); });
@@ -70,6 +70,14 @@ public class YoutubeActivity extends Activity {
                 runOnUiThread(() -> { Ui.libre(importer); dire("Impossible d'importer cette vidéo."); });
             }
         }).start();
+    }
+
+    /** Avec délai maximal, pour que la roue ne tourne pas sans fin. */
+    private static java.io.InputStream flux(String adresse) throws java.io.IOException {
+        java.net.URLConnection c = new URL(adresse).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(15000);
+        return c.getInputStream();
     }
 
     private void enregistrer(String id, String titre) {

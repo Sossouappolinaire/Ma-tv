@@ -60,8 +60,7 @@ public class ProgrammeActivity extends Activity {
         pub.setMaxLines(3);
         pub.setText(prog.getString("pub", PUB));
 
-        Button valider = new Button(this);
-        valider.setText("✅ Valider le programme");
+        Button valider = Ui.bouton(this, "✅ Valider le programme", Ui.VIOLET);
         valider.setOnClickListener(v -> {
             if (choix.isEmpty()) {
                 Toast.makeText(this, "Cochez au moins une vidéo.", Toast.LENGTH_LONG).show();
@@ -84,8 +83,7 @@ public class ProgrammeActivity extends Activity {
         page.addView(liste, new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(pub);
         page.addView(valider);
-        Button auto = new Button(this);
-        auto.setText("🔄 Programme automatique");
+        Button auto = Ui.bouton(this, "🔄 Programme automatique", Ui.TXT);
         auto.setOnClickListener(v -> {
             prog.edit().putBoolean("auto", true).putString("pub", pub.getText().toString().trim()).apply();
             startActivity(new Intent(this, CelestinActivity.class));

@@ -22,6 +22,7 @@ public class PlayerActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new PlayerView(this);
+        view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
         setContentView(view);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN

@@ -40,6 +40,7 @@ public class FilmsYoutubeActivity extends Activity {
     private TextView etat;
     private Button connecter, deconnecter;
     private WebView lecteur;
+    private LecteurYoutube client;
     private boolean attenteTv;
     private String affiche = "";
 
@@ -354,13 +355,14 @@ public class FilmsYoutubeActivity extends Activity {
                 + "playerVars:{autoplay:1,playsinline:1},events:{"
                 + "onStateChange:function(x){if(x.data==1)e=0;if(x.data==0)suite();},"
                 + "onError:function(){if(++e<v.length)suite();}}});}</script>";
-        lecteur.loadDataWithBaseURL("https://" + getPackageName(), html, "text/html", "UTF-8", null);
+        client = LecteurYoutube.charger(lecteur, "https://" + getPackageName(), html);
         addContentView(lecteur, new LinearLayout.LayoutParams(-1, -1));
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     @Override
     public void onBackPressed() {
+        if (lecteur != null && client.retour(lecteur)) return;
         if (lecteur == null) { super.onBackPressed(); return; }
         ((android.view.ViewGroup) lecteur.getParent()).removeView(lecteur);
         lecteur.destroy();

@@ -38,6 +38,7 @@ final class Ui {
         b.setEnabled(false);
         b.setText(texte);
         android.graphics.drawable.Drawable d = new android.widget.ProgressBar(b.getContext()).getIndeterminateDrawable();
+        d.setTint(b.getCurrentTextColor());   // roue visible sur tous les fonds
         d.setBounds(0, 0, dp(b.getContext(), 22), dp(b.getContext(), 22));
         b.setCompoundDrawables(d, null, null, null);
         if (d instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) d).start();
@@ -57,8 +58,21 @@ final class Ui {
         Button b = new Button(c);
         b.setText(t);
         b.setTextColor(Color.WHITE);
-        b.setBackground(rond(couleur, 12, c));
+        b.setBackground(appui(rond(couleur, 12, c)));
+        b.setAllCaps(false);
+        b.setTextSize(15);
         return b;
+    }
+    /** Effet visible quand on touche le bouton. */
+    static android.graphics.drawable.RippleDrawable appui(GradientDrawable fond) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x55888888), fond, null);
+    }
+    /** Effet d'appui pour les tuiles et les textes cliquables. */
+    static void tactile(View v) {
+        android.util.TypedValue t = new android.util.TypedValue();
+        v.getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, t, true);
+        v.setForeground(v.getContext().getDrawable(t.resourceId));
     }
     static Button boutonContour(Context c, String t, int couleur) {
         Button b = bouton(c, t, 0x11000000);
