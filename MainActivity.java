@@ -54,6 +54,9 @@ public class MainActivity extends Activity {
                 tuile("🎬", "TV Célestin", CelestinActivity.class, false),
                 tuile("▶", "YouTube", YoutubeActivity.class, false),
                 tuile("📡", "Chaînes", ChainesActivity.class, false)), 16);
+        android.widget.Button sossou = Ui.bouton(this, "📺 TV Sossou", Ui.VIOLET);
+        sossou.setOnClickListener(v -> startActivity(new Intent(this, SossouActivity.class)));
+        Ui.ajouter(carte, sossou, 10);
         android.widget.Button favoris = Ui.bouton(this, "⭐ TV Kouamé Direct Favoris", Ui.VIOLET);
         favoris.setOnClickListener(v -> startActivity(
                 new Intent(this, TvKouameActivity.class).putExtra("favoris", true)));

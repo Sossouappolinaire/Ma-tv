@@ -153,6 +153,10 @@ public class TvKouameActivity extends Activity {
         });
         ajouter(etRecherche, 8);
 
+        Button bProgrammes = Ui.bouton(this, "📅 Chaînes avec programme", Ui.VIOLET);
+        bProgrammes.setOnClickListener(v -> Grille.ouvrir(this));
+        ajouter(bProgrammes, 8);
+
 
         panneauScan = new LinearLayout(this);
         panneauScan.setOrientation(LinearLayout.VERTICAL);
@@ -186,6 +190,7 @@ public class TvKouameActivity extends Activity {
                 prefs.edit().putBoolean("code_ok", true).apply();
                 etCode.setText("");
                 importerDepuisBase();
+                Publicites.importerProgrammes();
             }
         });
         panneauScan.addView(etCode);
