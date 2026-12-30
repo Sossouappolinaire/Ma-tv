@@ -42,6 +42,7 @@ public class YoutubeActivity extends Activity {
                 barre.setVisibility(n < 100 ? android.view.View.VISIBLE : android.view.View.GONE);
             }
         });
+        page.addView(Ui.retour(this));
         page.addView(barre, new LinearLayout.LayoutParams(-1, -2));
         web.loadUrl("https://m.youtube.com");
         importer = Ui.bouton(this, "➕ Importer cette vidéo", Ui.VIOLET);

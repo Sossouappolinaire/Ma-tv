@@ -52,7 +52,11 @@ public class FilmsYoutubeActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackground(Ui.fond());
         page.setFitsSystemWindows(true);
-        Ui.ajouter(page, Ui.texte(this, "▶ Films YouTube", 22, Ui.TXT, true), 14);
+        Ui.ajouter(page, Ui.retour(this), 8);
+        Ui.ajouter(page, Ui.texte(this, "▶ Films YouTube", 22, Ui.TXT, true), 8);
+        compte = Ui.boutonContour(this, "👤 Mon compte", Ui.TXT);
+        compte.setOnClickListener(v -> { montrerCompte = !montrerCompte; majSession(); });
+        Ui.ajouter(page, compte, 6);
         connecter = Ui.bouton(this, "Importer depuis mon compte (facultatif)", 0xFFE53935);
         connecter.setOnClickListener(v -> connecter(true));
         Ui.ajouter(page, connecter, 10);
@@ -159,6 +163,8 @@ public class FilmsYoutubeActivity extends Activity {
                 if (videos.isEmpty() && erreur != null) throw erreur;
                 JSONArray tout = assembler(videos, jeton);
                 getSharedPreferences("youtube", MODE_PRIVATE).edit().putString("videos", tout.toString()).putBoolean("connecte", true).apply();
+                // Grille automatique : les nouveaux contenus entrent dès aujourd'hui
+                if (getSharedPreferences("celestin", MODE_PRIVATE).getBoolean("auto", true)) Planning.liberer(this);
                 runOnUiThread(() -> { Ui.libre(connecter); deconnecter.setEnabled(true); afficher(tout.toString()); demarrerTv(); });
             } catch (Exception e) {
                 runOnUiThread(() -> echec(e));
@@ -170,8 +176,15 @@ public class FilmsYoutubeActivity extends Activity {
         return getSharedPreferences("youtube", MODE_PRIVATE).getBoolean("connecte", false);
     }
 
+    private Button compte;
+    private boolean montrerCompte;
+
     private void majSession() {
-        deconnecter.setVisibility(connecte() ? android.view.View.VISIBLE : android.view.View.GONE);
+        boolean importe = connecte() && ids != null && !ids.isEmpty();
+        boolean cache = importe && !montrerCompte;
+        compte.setVisibility(importe ? android.view.View.VISIBLE : android.view.View.GONE);
+        connecter.setVisibility(cache ? android.view.View.GONE : android.view.View.VISIBLE);
+        deconnecter.setVisibility(!cache && connecte() ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 
     /** Ferme la session : retire l'accès chez Google et les vidéos du compte (les imports manuels restent). */
@@ -216,6 +229,8 @@ public class FilmsYoutubeActivity extends Activity {
     }
 
     private static final String[][] CATEGORIES = {
+            {"Vidéos chrétiennes", "film chrétien complet en français", ""},
+            {"Musique chrétienne", "musique chrétienne louange adoration", "&videoCategoryId=10"},
             {"IA", "film IA complet en français", ""},
             {"Nigeria", "film nigérian complet en français", "&videoDuration=long"},
             {"Ghana", "film ghanéen complet en français", "&videoDuration=long"},
@@ -231,11 +246,15 @@ public class FilmsYoutubeActivity extends Activity {
         Map<String, JSONObject> tout = new LinkedHashMap<>();
 
         // Une recherche toutes les 6 heures au plus : le quota YouTube est limité
-        if (System.currentTimeMillis() - p.getLong("recherche", 0) > 6 * 3600_000L) {
+        if (System.currentTimeMillis() - p.getLong("recherche2", 0) > 6 * 3600_000L) {
             java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
             iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
             String depuis = iso.format(new java.util.Date(System.currentTimeMillis() - 7 * 86400_000L));
             boolean reussi = false;
+            try {
+                ajouterLmtv(tout, anciens, jeton);
+                reussi = true;
+            } catch (Exception ignore) { }
             for (String[] c : CATEGORIES) try {
                 JSONArray items = lireJson("search?part=snippet&type=video&order=date&maxResults=15&videoEmbeddable=true"
                         + "&relevanceLanguage=fr&publishedAfter=" + depuis + c[2]
@@ -250,7 +269,7 @@ public class FilmsYoutubeActivity extends Activity {
                             .put("c", c[0]).put("m", true).put("n", true));
                 }
             } catch (Exception ignore) { }
-            if (reussi) p.edit().putLong("recherche", System.currentTimeMillis()).apply();
+            if (reussi) p.edit().putLong("recherche2", System.currentTimeMillis()).apply();
         }
 
         for (Map.Entry<String, String> v : compte.entrySet()) {
@@ -264,6 +283,37 @@ public class FilmsYoutubeActivity extends Activity {
                 tout.put(a.getKey(), a.getValue());
         ajouterDurees(tout, jeton);
         return new JSONArray(tout.values().toArray());
+    }
+
+    /** Chaîne officielle LMTV (Lumière du Monde Télévision) : liste de ses mises en ligne. */
+    private static final String LMTV = "UU99HJnTzJ2snfqwNkMccLIQ";
+
+    /** « Point d'accord » et les prédications, d'après le titre des 200 dernières vidéos de LMTV. */
+    private void ajouterLmtv(Map<String, JSONObject> tout, Map<String, JSONObject> anciens, String jeton)
+            throws Exception {
+        String suite = "";
+        for (int n = 0; n < 4 && suite != null; n++) {
+            JSONObject r = lireJson("playlistItems?part=snippet&maxResults=50&playlistId=" + LMTV
+                    + "&pageToken=" + suite, jeton);
+            JSONArray items = r.getJSONArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject s = items.getJSONObject(i).getJSONObject("snippet");
+                String id = s.getJSONObject("resourceId").getString("videoId");
+                String titre = s.getString("title");
+                String t = java.text.Normalizer.normalize(titre, java.text.Normalizer.Form.NFD)
+                        .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT).replace('’', '\'');
+                String c;
+                if (t.contains("point d'accord")) c = "Point d'accord";
+                else if (t.matches(".*(\\bps\\b|pasteur|culte|predication|enseignement|apotre|prophete|evangeliste).*"))
+                    c = "Prédications LMTV";
+                else continue;
+                JSONObject ancien = anciens.get(id);
+                tout.put(id, ancien != null ? ancien.put("c", c)
+                        : new JSONObject().put("id", id).put("titre", titre)
+                                .put("c", c).put("m", true).put("n", true));
+            }
+            suite = r.has("nextPageToken") ? r.getString("nextPageToken") : null;
+        }
     }
 
     /** Ajoute la durée (« d », en secondes) aux vidéos qui ne l'ont pas encore. */
@@ -337,6 +387,7 @@ public class FilmsYoutubeActivity extends Activity {
             }
         } catch (Exception ignore) { }
         etat.setText(ids.isEmpty() ? "Aucune vidéo importée." : ids.size() + " vidéos");
+        majSession();
     }
 
     /** Lit la vidéo choisie puis enchaîne les suivantes, en boucle. Une vidéo non lisible est sautée. */

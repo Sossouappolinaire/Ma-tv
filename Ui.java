@@ -74,6 +74,12 @@ final class Ui {
         v.getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, t, true);
         v.setForeground(v.getContext().getDrawable(t.resourceId));
     }
+    /** Bouton « ← Retour » des écrans. */
+    static Button retour(android.app.Activity a) {
+        Button b = bouton(a, "← Retour", TXT);
+        b.setOnClickListener(v -> a.finish());
+        return b;
+    }
     static Button boutonContour(Context c, String t, int couleur) {
         Button b = bouton(c, t, 0x11000000);
         b.setTextColor(couleur);

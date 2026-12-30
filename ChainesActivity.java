@@ -84,6 +84,7 @@ public class ChainesActivity extends Activity {
                     .putExtra("name", c.name));
         });
 
+        root.addView(Ui.retour(this));
         root.addView(bar);
         root.addView(search);
         root.addView(categories);

@@ -1,63 +1,73 @@
 package com.example.matv;
 
 import android.app.Activity;
-import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
+import org.json.JSONObject;
 
-import java.util.ArrayList;
-import java.util.List;
-
-/** TV Célestin : le programme validé, en boucle, avec le bandeau sous l'image. */
+/** TV Célestin : diffusion en direct selon les horaires de la grille. */
 public class CelestinActivity extends Activity {
 
-    private final List<String> titres = new ArrayList<>();
-    private String pub = "";
-    private TextView bandeau;
+    private final Handler horloge = new Handler(Looper.getMainLooper());
+    private TextView bandeau, liste;
     private WebView lecteur;
     private LecteurYoutube client;
-    private TextView entete, liste;
-    private android.widget.ScrollView infos;
-    private android.widget.Button taille;
+    private ScrollView infos;
+    private Button taille;
     private boolean grand = true;
+    private String joue = "", pub = "";
+    private int erreurs;
+
+    private final Runnable verifier = new Runnable() {
+        @Override public void run() {
+            diffuser();
+            horloge.postDelayed(this, 20000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        SharedPreferences prog = getSharedPreferences("celestin", MODE_PRIVATE);
-        JSONArray ids = new JSONArray();
-        // Sans programme validé par l'utilisateur, la chaîne le fabrique elle-même
-        if (prog.getBoolean("auto", false) || prog.getString("programme", "[]").equals("[]")) programmeAuto(prog);
-        try {
-            JSONArray a = new JSONArray(prog.getString("programme", "[]"));
-            for (int i = 0; i < a.length(); i++) {
-                ids.put(a.getJSONObject(i).getString("id"));
-                titres.add(a.getJSONObject(i).getString("titre"));
-            }
-        } catch (Exception ignore) { }
-        if (titres.isEmpty()) {
-            Toast.makeText(this, "Aucun film de 50 min à 4 h. Ouvrez « Films » pour actualiser.", Toast.LENGTH_LONG).show();
+        Planning.completer(this);
+        JSONObject direct = Planning.enCours(this);
+        if (direct == null) {
+            Toast.makeText(this, "Aucun film à diffuser : tous ont déjà été programmés. Actualisez « Films ».",
+                    Toast.LENGTH_LONG).show();
             finish();
             return;
         }
-        pub = prog.getString("pub", ProgrammeActivity.PUB).replace("\n", "   •   ");
+        pub = getSharedPreferences("celestin", MODE_PRIVATE).getString("pub", ProgrammeActivity.PUB)
+                .replace("\n", "   •   ");
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.BLACK);
-        page.setFitsSystemWindows(true);
+
+        LinearLayout barre = new LinearLayout(this);
+        Button retour = Ui.bouton(this, "← Retour", 0x99444444);
+        retour.setOnClickListener(v -> finish());
+        taille = Ui.bouton(this, "🔽 Réduire", 0x99444444);
+        taille.setOnClickListener(v -> redimensionner());
+        barre.addView(retour);
+        barre.addView(taille);
+        page.addView(barre);
 
         lecteur = new WebView(this);
         lecteur.setBackgroundColor(Color.BLACK);
@@ -65,6 +75,7 @@ public class CelestinActivity extends Activity {
         lecteur.getSettings().setDomStorageEnabled(true);
         lecteur.getSettings().setMediaPlaybackRequiresUserGesture(false);
         lecteur.addJavascriptInterface(this, "tv");
+        page.addView(lecteur, new LinearLayout.LayoutParams(-1, 0, 1));
 
         bandeau = Ui.texte(this, "", 16, Color.WHITE, true);
         bandeau.setSingleLine(true);
@@ -72,85 +83,123 @@ public class CelestinActivity extends Activity {
         bandeau.setMarqueeRepeatLimit(-1);
         bandeau.setHorizontallyScrolling(true);
         bandeau.setBackgroundColor(0xFF8E0F3A);
-
-        entete = Ui.texte(this, "📺 TV Célestin", 16, Ui.JAUNE, true);
-        page.addView(entete);
-        page.addView(lecteur, new LinearLayout.LayoutParams(-1, 0, 1));
+        bandeau.setGravity(Gravity.CENTER_VERTICAL);
         page.addView(bandeau, new LinearLayout.LayoutParams(-1, -2));
-        taille = Ui.bouton(this, "🔽 Réduire", 0x55FFFFFF);
-        taille.setOnClickListener(v -> redimensionner());
-        page.addView(taille, new LinearLayout.LayoutParams(-1, Ui.dp(this, 40)));
+
         liste = Ui.texte(this, "", 15, Color.WHITE, false);
-        infos = new android.widget.ScrollView(this);
+        infos = new ScrollView(this);
         infos.addView(liste);
-        infos.setVisibility(android.view.View.GONE);
+        infos.setVisibility(View.GONE);
         page.addView(infos, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
-        entete.setVisibility(android.view.View.GONE);
-        courant(0);
+        ecranEntier(true);
 
+        joue = direct.optString("id");
+        long depuis = (System.currentTimeMillis() - direct.optLong("h")) / 1000;
         String html = "<style>body{margin:0;background:#000}#p{width:100vw;height:100vh}</style><div id='p'></div>"
                 + "<script src='https://www.youtube.com/iframe_api'></script><script>"
-                + "var v=" + ids + ",i=0,p,e=0;"
-                + "function suite(){i=(i+1)%v.length;tv.courant(i);p.loadVideoById(v[i]);}"
-                + "function onYouTubeIframeAPIReady(){p=new YT.Player('p',{videoId:v[0],"
-                + "playerVars:{autoplay:1,playsinline:1},events:{"
-                + "onStateChange:function(x){if(x.data==1)e=0;if(x.data==0)suite();},"
-                + "onError:function(){if(++e<v.length)suite();}}});}</script>";
+                + "var p,v=" + JSONObject.quote(joue) + ";"
+                + "function jouer(i,s){v=i;p.loadVideoById(i,s);}"
+                + "function onYouTubeIframeAPIReady(){p=new YT.Player('p',{videoId:v,"
+                + "playerVars:{autoplay:1,playsinline:1,start:" + depuis + "},events:{"
+                + "onStateChange:function(x){if(x.data==1)tv.lecture();if(x.data==0)tv.fini(v,false);},"
+                + "onError:function(){tv.fini(v,true);}}});}</script>";
         client = LecteurYoutube.charger(lecteur, "https://" + getPackageName(), html);
+        ecrire();
     }
 
-    /** Appelé par le lecteur à chaque changement de vidéo : met le bandeau à jour. */
     @JavascriptInterface
-    public void courant(int i) {
+    public void lecture() { runOnUiThread(() -> erreurs = 0); }
+
+    @JavascriptInterface
+    public void fini(String id, boolean erreur) {
         runOnUiThread(() -> {
-            int n = titres.size();
-            if (i < 0 || i >= n) return;
-            bandeau.setText("📢 " + pub + "   •   EN CE MOMENT : " + titres.get(i)
-                    + "   •   À SUIVRE : " + titres.get((i + 1) % n)
-                    + "   •   ENSUITE : " + titres.get((i + 2) % n) + "          ");
-            bandeau.setSelected(true);
-            StringBuilder t = new StringBuilder("Programme\n\n");
-            for (int k = 0; k < n; k++) t.append(k == i ? "▶ " : "• ").append(titres.get(k)).append("\n\n");
-            liste.setText(t);
+            if (!id.equals(joue)) return;
+            if (erreur && ++erreurs > 3) {      // sans doute un problème de connexion : on garde la grille
+                Toast.makeText(this, "Lecture impossible : vérifiez la connexion.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            Planning.terminer(this, id);
+            diffuser();
         });
+    }
+
+    /** Passe au film prévu à cette heure. */
+    private void diffuser() {
+        Planning.completer(this);
+        JSONObject direct = Planning.enCours(this);
+        String id = direct == null ? "" : direct.optString("id");
+        if (!id.equals(joue)) {
+            joue = id;
+            if (direct == null) lecteur.evaluateJavascript("if(p)p.stopVideo()", null);
+            else lecteur.evaluateJavascript("jouer(" + JSONObject.quote(id) + ","
+                    + (System.currentTimeMillis() - direct.optLong("h")) / 1000 + ")", null);
+        }
+        ecrire();
+    }
+
+    /** Bandeau et programme du jour. */
+    private void ecrire() {
+        long maintenant = System.currentTimeMillis();
+        String aujourdHui = Planning.jour(maintenant);
+        StringBuilder b = new StringBuilder("📢 " + pub);
+        StringBuilder t = new StringBuilder("Programme du " + aujourdHui + "\n\n");
+        int suivants = 0;
+        for (JSONObject o : Planning.tout(this)) {
+            long h = o.optLong("h");
+            boolean direct = o.optString("id").equals(joue);
+            if (direct) b.append("   •   🔴 EN DIRECT : ").append(o.optString("titre"));
+            else if (h > maintenant && suivants++ < 2)
+                b.append("   •   ").append(Planning.heure(h)).append(" : ").append(o.optString("titre"));
+            if (Planning.jour(h).equals(aujourdHui))
+                t.append(direct ? "🔴 " : "").append(Planning.heure(h)).append("  ").append(o.optString("titre")).append("\n\n");
+        }
+        if (joue.isEmpty()) b.append("   •   Programme terminé");
+        String texte = b.append("          ").toString();
+        if (!texte.contentEquals(bandeau.getText())) bandeau.setText(texte);
+        bandeau.setSelected(true);
+        liste.setText(t);
     }
 
     /** Grand écran en paysage, ou petit écran avec le programme en dessous. */
     private void redimensionner() {
         grand = !grand;
-        taille.setText(grand ? "🔽 Réduire" : "⛶ Agrandir");
-        entete.setVisibility(grand ? android.view.View.GONE : android.view.View.VISIBLE);
-        infos.setVisibility(grand ? android.view.View.GONE : android.view.View.VISIBLE);
+        taille.setText(grand ? "🔽 Réduire" : "⛶ Plein écran");
+        infos.setVisibility(grand ? View.GONE : View.VISIBLE);
         lecteur.setLayoutParams(grand ? new LinearLayout.LayoutParams(-1, 0, 1)
                 : new LinearLayout.LayoutParams(-1, Ui.dp(this, 230)));
         setRequestedOrientation(grand ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        ecranEntier(grand);
     }
 
-    /** Films et vidéos IA de 50 min à 4 h, les nouveautés d'abord, environ 24 h au total. */
-    private void programmeAuto(SharedPreferences prog) {
-        try {
-            JSONArray videos = new JSONArray(getSharedPreferences("youtube", MODE_PRIVATE).getString("videos", "[]"));
-            JSONArray choix = new JSONArray();
-            int total = 0;
-            for (int passe = 0; passe < 2; passe++)
-                for (int i = 0; i < videos.length() && total < 86400; i++) {
-                    org.json.JSONObject o = videos.getJSONObject(i);
-                    int d = o.optInt("d");
-                    if (o.optBoolean("n") != (passe == 0) || d < 50 * 60 || d > 4 * 3600) continue;
-                    choix.put(o);
-                    total += d;
-                }
-            prog.edit().putString("programme", choix.toString()).putBoolean("auto", true).apply();
-        } catch (Exception ignore) { }
+    private void ecranEntier(boolean oui) {
+        getWindow().getDecorView().setSystemUiVisibility(oui
+                ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                : 0);
     }
 
     @Override
-    protected void onPause() { super.onPause(); if (lecteur != null) lecteur.onPause(); }
+    public void onWindowFocusChanged(boolean actif) {
+        super.onWindowFocusChanged(actif);
+        if (actif && grand) ecranEntier(true);
+    }
 
     @Override
-    protected void onResume() { super.onResume(); if (lecteur != null) lecteur.onResume(); }
+    protected void onPause() {
+        super.onPause();
+        horloge.removeCallbacks(verifier);
+        if (lecteur != null) lecteur.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (lecteur == null) return;
+        lecteur.onResume();
+        horloge.postDelayed(verifier, 5000);
+    }
 
     @Override
     protected void onDestroy() {

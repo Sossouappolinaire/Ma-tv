@@ -71,6 +71,9 @@ public class ProgrammeActivity extends Activity {
                 for (Map.Entry<String, String> e : choix.entrySet())
                     a.put(new JSONObject().put("id", e.getKey()).put("titre", e.getValue()));
                 prog.edit().putString("programme", a.toString()).putString("pub", pub.getText().toString().trim()).putBoolean("auto", false).apply();
+                int refuses = Planning.choisir(this, choix.keySet());
+                if (refuses > 0)
+                    Toast.makeText(this, refuses + " film(s) déjà diffusé(s), non reprogrammé(s).", Toast.LENGTH_LONG).show();
                 startActivity(new Intent(this, CelestinActivity.class));
                 finish();
             } catch (Exception e) {
@@ -78,6 +81,7 @@ public class ProgrammeActivity extends Activity {
             }
         });
 
+        page.addView(Ui.retour(this));
         page.addView(Ui.texte(this, ids.isEmpty() ? "Importez d'abord vos vidéos dans « Films YouTube »."
                 : "Cochez les vidéos du programme", 18, Ui.TXT, true));
         page.addView(liste, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -86,6 +90,7 @@ public class ProgrammeActivity extends Activity {
         Button auto = Ui.bouton(this, "🔄 Programme automatique", Ui.TXT);
         auto.setOnClickListener(v -> {
             prog.edit().putBoolean("auto", true).putString("pub", pub.getText().toString().trim()).apply();
+            Planning.liberer(this);
             startActivity(new Intent(this, CelestinActivity.class));
             finish();
         });

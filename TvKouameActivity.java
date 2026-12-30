@@ -1,10 +1,19 @@
 package com.example.matv;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.text.TextUtils;
+import android.util.LruCache;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
-import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -17,7 +26,6 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -30,6 +38,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -59,7 +68,7 @@ public class TvKouameActivity extends Activity {
     static final long TROIS_JOURS = 3L * 24 * 3600 * 1000;
 
     static class Chaine {
-        String nom, url, texte, cc = "";
+        String nom, url, texte, cc = "", logo = "";
     }
 
     final List<String[]> paysMarche = new ArrayList<>();   // {libellé, code}
@@ -71,15 +80,18 @@ public class TvKouameActivity extends Activity {
 
     SharedPreferences prefs;
     volatile boolean arret = false, scanEnCours = false;
-    boolean plein = false;
+    boolean plein = false, mini = false, direct = false, relancer = false;
+    static final int GRILLE = 0, PLEIN = 1, MINI = 2;
+    Button bReduire;
     int courant = -1, hauteurVideo;
     String nomActuel = "";
 
     ExoPlayer player;
     PlayerView vue;
     LinearLayout root, panneauScan;
-    ListView liste;
-    ArrayAdapter<String> adapter;
+    GridView grille;
+    Affiches adapter;
+    LinearLayout commandes;
     Spinner spPays;
     EditText etRecherche;
     TextView tvInfo, tvEtat, tvScan;
@@ -91,7 +103,7 @@ public class TvKouameActivity extends Activity {
         super.onCreate(b);
         Ui.fenetre(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        prefs = getSharedPreferences("tvkouame_chaines", MODE_PRIVATE);
+        prefs = getSharedPreferences("tvkouame_affiches", MODE_PRIVATE);
         hauteurVideo = Ui.dp(this, 220);
 
         root = new LinearLayout(this);
@@ -101,7 +113,8 @@ public class TvKouameActivity extends Activity {
         int p = Ui.dp(this, 14);
         root.setPadding(p, p, p, p);
 
-        ajouter(Ui.texte(this, "📺 TV Kouamé", 24, Ui.TXT, true), 0);
+        ajouter(Ui.retour(this), 0);
+        ajouter(Ui.texte(this, "📺 TV Kouamé", 24, Ui.TXT, true), 6);
 
         spPays = new Spinner(this);
         spPays.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -134,46 +147,62 @@ public class TvKouameActivity extends Activity {
         bScan.setOnClickListener(v -> {
             if (scanEnCours) { arret = true; Ui.occupe(bScan, "Arrêt…"); }
             else lancerScan();
+            if (arret) prefs.edit().putBoolean("pause", true).apply();
+        });
+        Button bNeuf = Ui.bouton(this, "🔄 Nouvelle recherche", Ui.TXT);
+        bNeuf.setOnClickListener(v -> {
+            if (scanEnCours) { relancer = true; arret = true; Ui.occupe(bScan, "Redémarrage…"); }
+            else rechercherANouveau();
         });
         panneauScan.addView(tvScan);
         panneauScan.addView(progres, lp(-1, -2, 0f, 6, 0));
         panneauScan.addView(bScan, lp(-1, -2, 0f, 6, 0));
+        panneauScan.addView(bNeuf, lp(-1, -2, 0f, 6, 0));
         root.addView(panneauScan, lp(-1, -2, 0f, 8, 0));
 
         tvInfo = Ui.texte(this, "Chargement…", 13, Ui.TXT2, false);
         ajouter(tvInfo, 8);
 
         vue = new PlayerView(this);
-        vue.setUseController(true);
+        vue.setUseController(false);
+        vue.setOnClickListener(v -> toucherVideo());
         vue.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);   // roue pendant la connexion
         vue.setBackgroundColor(0xFF000000);
-        root.addView(vue, lp(-1, hauteurVideo, 0f, 8, 0));
+        root.addView(vue, lp(-1, 0, 1f, 0, 0));
+        vue.setVisibility(View.GONE);
 
-        tvEtat = Ui.texte(this, "Choisissez une chaîne", 16, Ui.TXT, true);
+        tvEtat = Ui.texte(this, "", 14, Color.WHITE, true);
         tvEtat.setGravity(Gravity.CENTER);
-        ajouter(tvEtat, 8);
+        tvEtat.setVisibility(View.GONE);
+        root.addView(tvEtat, lp(-1, -2, 0f, 0, 0));
 
-        LinearLayout commandes = new LinearLayout(this);
+        commandes = new LinearLayout(this);
         Button prec = Ui.bouton(this, "◀ Chaîne −", Ui.VIOLET);
-        Button pleinEcran = Ui.bouton(this, "⛶ Plein écran", Ui.TXT);
+        bReduire = Ui.bouton(this, "🔽 Réduire", 0xFF444444);
+        Button fermer = Ui.bouton(this, "✖ Fermer", 0xFF444444);
         Button suiv = Ui.bouton(this, "Chaîne + ▶", Ui.VIOLET);
         prec.setOnClickListener(v -> deplacer(-1));
         suiv.setOnClickListener(v -> deplacer(1));
-        pleinEcran.setOnClickListener(v -> basculerPleinEcran());
+        fermer.setOnClickListener(v -> fermerLecteur());
+        bReduire.setOnClickListener(v -> afficherMode(plein ? MINI : PLEIN));
         commandes.addView(prec, lp(0, -2, 1f, 0, 0));
-        commandes.addView(pleinEcran, lp(0, -2, 1.3f, 0, 8));
+        commandes.addView(bReduire, lp(0, -2, 1f, 0, 8));
+        commandes.addView(fermer, lp(0, -2, 1f, 0, 8));
         commandes.addView(suiv, lp(0, -2, 1f, 0, 8));
-        ajouter(commandes, 8);
+        commandes.setVisibility(View.GONE);
+        root.addView(commandes, lp(-1, -2, 0f, 0, 0));
 
-        liste = new ListView(this);
-        liste.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
-        liste.setDivider(new ColorDrawable(0x22000000));
-        liste.setDividerHeight(1);
-        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_activated_1);
-        liste.setAdapter(adapter);
-        liste.setOnItemClickListener((a, v, pos, id) -> jouer(pos));
-        root.addView(liste, lp(-1, 0, 1f, 8, 0));
-        cachables.add(liste);
+        grille = new GridView(this);
+        grille.setNumColumns(GridView.AUTO_FIT);
+        grille.setColumnWidth(Ui.dp(this, 105));
+        grille.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grille.setHorizontalSpacing(Ui.dp(this, 8));
+        grille.setVerticalSpacing(Ui.dp(this, 10));
+        adapter = new Affiches();
+        grille.setAdapter(adapter);
+        grille.setOnItemClickListener((a, v, pos, id) -> jouer(pos));
+        root.addView(grille, lp(-1, 0, 1f, 8, 0));
+        cachables.add(grille);
 
         setContentView(root);
 
@@ -198,16 +227,24 @@ public class TvKouameActivity extends Activity {
         majPaysMarche();
         filtrer();
 
+        // Chaîne choisie sur l'accueil : lecture directe
+        String voulue = getIntent().getStringExtra("url");
+        for (int i = 0; voulue != null && i < affichees.size(); i++)
+            if (affichees.get(i).url.equals(voulue)) { direct = true; jouer(i); break; }
+
         // Analyse automatique : première fois, reprise, ou liste de plus de 3 jours
         boolean fini = prefs.getBoolean("fini", false);
         long age = System.currentTimeMillis() - prefs.getLong("date", 0);
-        if (!fini || age > TROIS_JOURS) {
+        if (prefs.getBoolean("pause", false)) {
+            tvScan.setText("⏸ Recherche en pause : " + nbMarche() + " chaînes qui marchent");
+            bScan.setText("▶ Continuer");
+        } else if (!fini || age > TROIS_JOURS) {
             lancerScan();
         } else {
             tvScan.setText("✅ Dernière analyse terminée : " + nbMarche() + " chaînes qui marchent");
             progres.setMax(1);
             progres.setProgress(1);
-            bScan.setText("🔍 Analyser à nouveau");
+            bScan.setVisibility(View.GONE);
         }
     }
 
@@ -228,20 +265,20 @@ public class TvKouameActivity extends Activity {
     public boolean onKeyDown(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_CHANNEL_UP) { deplacer(1); return true; }
         if (code == KeyEvent.KEYCODE_CHANNEL_DOWN) { deplacer(-1); return true; }
-        if (tactile() && code == KeyEvent.KEYCODE_VOLUME_UP) { deplacer(1); return true; }
-        if (tactile() && code == KeyEvent.KEYCODE_VOLUME_DOWN) { deplacer(-1); return true; }
+        if ((plein || mini) && tactile() && code == KeyEvent.KEYCODE_VOLUME_UP) { deplacer(1); return true; }
+        if ((plein || mini) && tactile() && code == KeyEvent.KEYCODE_VOLUME_DOWN) { deplacer(-1); return true; }
         return super.onKeyDown(code, e);
     }
 
     @Override
     public boolean onKeyUp(int code, KeyEvent e) {
-        if (tactile() && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) return true;
+        if ((plein || mini) && tactile() && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) return true;
         return super.onKeyUp(code, e);
     }
 
     @Override
     public void onBackPressed() {
-        if (plein) basculerPleinEcran();
+        if (plein || mini) fermerLecteur();
         else super.onBackPressed();
     }
 
@@ -311,7 +348,8 @@ public class TvKouameActivity extends Activity {
         List<Chaine> res = new ArrayList<>();
         Pattern pg = Pattern.compile("group-title=\"([^\"]*)\"");
         Pattern pi = Pattern.compile("tvg-id=\"([^\"]*)\"");
-        String nom = null, groupe = "", cc = "";
+        Pattern pl = Pattern.compile("tvg-logo=\"([^\"]*)\"");
+        String nom = null, groupe = "", cc = "", logo = "";
         for (String l : m3u.split("\\r?\\n")) {
             l = l.trim();
             if (l.startsWith("#EXTINF")) {
@@ -320,6 +358,8 @@ public class TvKouameActivity extends Activity {
                 Matcher m = pg.matcher(l);
                 groupe = m.find() ? m.group(1).trim() : "";
                 cc = "";
+                Matcher ml = pl.matcher(l);
+                logo = ml.find() ? ml.group(1) : "";
                 Matcher mi = pi.matcher(l);
                 if (mi.find()) {
                     String id = mi.group(1);
@@ -334,6 +374,7 @@ public class TvKouameActivity extends Activity {
                 c.nom = nom.isEmpty() ? "Chaîne" : nom;
                 c.url = l;
                 c.cc = cc;
+                c.logo = logo;
                 c.texte = norm(c.nom);
                 if (!groupe.isEmpty()) c.nom = c.nom + "  (" + groupe.split(";")[0] + ")";
                 res.add(c);
@@ -461,6 +502,8 @@ public class TvKouameActivity extends Activity {
         if (scanEnCours) return;
         scanEnCours = true;
         arret = false;
+        prefs.edit().putBoolean("pause", false).apply();
+        bScan.setVisibility(View.VISIBLE);
         bScan.setText("⏹ Arrêter");
         tvScan.setText("Préparation de l'analyse…");
         progres.setIndeterminate(true);   // barre animée pendant le téléchargement de la liste
@@ -550,15 +593,21 @@ public class TvKouameActivity extends Activity {
         scanEnCours = false;
         Ui.libre(bScan);
         progres.setIndeterminate(false);
+        if (relancer) {
+            relancer = false;
+            rechercherANouveau();
+            return;
+        }
+        bScan.setVisibility(termine ? View.GONE : View.VISIBLE);
         if (termine) {
             tvScan.setText("✅ Analyse terminée : " + nbMarche() + " chaînes qui marchent");
             bScan.setText("🔍 Analyser à nouveau");
         } else if (arret) {
             tvScan.setText("⏸ Analyse en pause : " + nbMarche() + " chaînes qui marchent");
-            bScan.setText("▶ Reprendre l'analyse");
+            bScan.setText("▶ Continuer");
         } else {
             tvScan.setText("⚠ Analyse interrompue (réseau ?) : " + nbMarche() + " chaînes trouvées");
-            bScan.setText("▶ Reprendre l'analyse");
+            bScan.setText("▶ Continuer");
         }
         apresLot();
     }
@@ -584,7 +633,7 @@ public class TvKouameActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         for (Chaine c : l)
             sb.append(c.nom.replace('\t', ' ')).append('\t').append(c.cc)
-                    .append('\t').append(c.url).append('\n');
+                    .append('\t').append(c.url).append('\t').append(c.logo).append('\n');
         return sb.toString();
     }
 
@@ -592,7 +641,7 @@ public class TvKouameActivity extends Activity {
         try {
             String t;
             synchronized (marche) { t = versTsv(marche); }
-            ecrire(new File(getFilesDir(), "marche.tsv"), t);
+            ecrire(new File(getFilesDir(), "affiches.tsv"), t);
         } catch (Exception ignored) {}
     }
 
@@ -607,6 +656,7 @@ public class TvKouameActivity extends Activity {
                 c.nom = t[0];
                 c.cc = t[1];
                 c.url = t[2];
+                if (t.length > 3) c.logo = t[3];
                 c.texte = norm(c.nom);
                 ajouterMarche(c);
             }
@@ -614,7 +664,7 @@ public class TvKouameActivity extends Activity {
     }
 
     void chargerMarche() {
-        lireTsv("marche.tsv");
+        lireTsv("affiches.tsv");
     }
 
     // ---------- Liste affichée ----------
@@ -631,16 +681,20 @@ public class TvKouameActivity extends Activity {
             if (!q.isEmpty() && !c.texte.contains(q)) continue;
             affichees.add(c);
         }
-        Collections.sort(affichees, (x, y) -> x.nom.compareToIgnoreCase(y.nom));
+        // Bénin et voisins en tête, puis ordre alphabétique
+        Collections.sort(affichees, (x, y) -> {
+            int r = Integer.compare(rang("BJ,TG,CI,NE,BF,SN,NG,GH", x.cc), rang("BJ,TG,CI,NE,BF,SN,NG,GH", y.cc));
+            return r != 0 ? r : x.nom.compareToIgnoreCase(y.nom);
+        });
 
         tvInfo.setText(source.isEmpty()
                 ? "Aucune chaîne vérifiée pour l'instant"
                 : affichees.size() + " chaîne(s) vérifiée(s)");
 
-        adapter.clear();
-        for (Chaine c : affichees)
-            adapter.add(c.nom + (!c.cc.isEmpty() ? "  · " + nomPays(c.cc) : ""));
+        adapter.notifyDataSetChanged();
         courant = -1;
+        for (int i = 0; enLecture != null && i < affichees.size(); i++)
+            if (affichees.get(i).url.equals(enLecture.url)) courant = i;
     }
 
     // ---------- Lecture ----------
@@ -648,13 +702,11 @@ public class TvKouameActivity extends Activity {
     void jouer(int i) {
         if (i < 0 || i >= affichees.size()) return;
         courant = i;
-        liste.setItemChecked(i, true);
-        liste.smoothScrollToPosition(i);
         Chaine c = affichees.get(i);
         enLecture = c;
         nomActuel = c.nom;
         tvEtat.setText(nomActuel + "\nConnexion…");
-        if (plein) Toast.makeText(this, c.nom, Toast.LENGTH_SHORT).show();
+        if (!plein && !mini) afficherMode(PLEIN);
         player.setMediaItem(MediaItem.fromUri(c.url));
         player.prepare();
         player.play();
@@ -670,22 +722,138 @@ public class TvKouameActivity extends Activity {
         jouer(i);
     }
 
-    void basculerPleinEcran() {
-        plein = !plein;
-        int vis = plein ? View.GONE : View.VISIBLE;
-        for (View v : cachables) v.setVisibility(vis);
-        if (plein) panneauScan.setVisibility(View.GONE);
-        else panneauScan.setVisibility(View.VISIBLE);
-        vue.setLayoutParams(plein ? new LinearLayout.LayoutParams(-1, -1)
-                                  : lp(-1, hauteurVideo, 0f, 8, 0));
+    final Runnable cacher = () -> { if (plein) { commandes.setVisibility(View.GONE); tvEtat.setVisibility(View.GONE); } };
+
+    /** Un toucher sur la vidéo : montre les boutons en plein écran, agrandit en petit écran. */
+    void toucherVideo() {
+        if (mini) { afficherMode(PLEIN); return; }
+        commandes.removeCallbacks(cacher);
+        commandes.setVisibility(View.VISIBLE);
+        tvEtat.setVisibility(View.VISIBLE);
+        commandes.postDelayed(cacher, 4000);
+    }
+
+    void fermerLecteur() {
+        if (direct) { finish(); return; }          // venu de l'accueil : on y retourne
+        player.stop();
+        enLecture = null;
+        courant = -1;
+        afficherMode(GRILLE);
+    }
+
+    /** Affiches seules, vidéo en plein écran, ou petite vidéo avec les affiches dessous. */
+    void afficherMode(int mode) {
+        plein = mode == PLEIN;
+        mini = mode == MINI;
+        commandes.removeCallbacks(cacher);
+        for (View v : cachables) v.setVisibility(mode == GRILLE ? View.VISIBLE : View.GONE);
+        grille.setVisibility(plein ? View.GONE : View.VISIBLE);
+        panneauScan.setVisibility(mode == GRILLE ? View.VISIBLE : View.GONE);
+        vue.setVisibility(mode == GRILLE ? View.GONE : View.VISIBLE);
+        vue.setLayoutParams(plein ? lp(-1, 0, 1f, 0, 0) : lp(-1, hauteurVideo, 0f, 0, 0));
+        tvEtat.setVisibility(mini ? View.VISIBLE : View.GONE);
+        tvEtat.setTextColor(mini ? Ui.TXT : Color.WHITE);
+        commandes.setVisibility(mini ? View.VISIBLE : View.GONE);
+        bReduire.setText(mini ? "⛶ Agrandir" : "🔽 Réduire");
         int p = plein ? 0 : Ui.dp(this, 14);
         root.setPadding(p, p, p, p);
+        if (plein) root.setBackgroundColor(Color.BLACK);
+        else root.setBackground(Ui.fond());
         setRequestedOrientation(plein ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                       : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         getWindow().getDecorView().setSystemUiVisibility(plein
                 ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                   | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 : 0);
+    }
+
+    void rechercherANouveau() {
+        prefs.edit().putInt("index", 0).putBoolean("fini", false).apply();
+        lancerScan();
+    }
+
+    // ---------- Affiches ----------
+
+    final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
+    };
+    final Set<String> demandees = new HashSet<>();
+    final ExecutorService telechargeur = Executors.newFixedThreadPool(4);
+
+    class Affiches extends BaseAdapter {
+        @Override public int getCount() { return affichees.size(); }
+        @Override public Object getItem(int i) { return affichees.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override public View getView(int i, View vieux, ViewGroup parent) {
+            LinearLayout carte = (LinearLayout) vieux;
+            if (carte == null) {
+                carte = new LinearLayout(TvKouameActivity.this);
+                carte.setOrientation(LinearLayout.VERTICAL);
+                FrameLayout cadre = new FrameLayout(TvKouameActivity.this);
+                cadre.setBackground(Ui.rond(0xFF23232B, 12, TvKouameActivity.this));
+                TextView initiales = Ui.texte(TvKouameActivity.this, "", 28, Color.WHITE, true);
+                initiales.setGravity(Gravity.CENTER);
+                ImageView image = new ImageView(TvKouameActivity.this);
+                int m = Ui.dp(TvKouameActivity.this, 8);
+                image.setPadding(m, m, m, m);
+                cadre.addView(initiales, new FrameLayout.LayoutParams(-1, -1));
+                cadre.addView(image, new FrameLayout.LayoutParams(-1, -1));
+                TextView nom = Ui.texte(TvKouameActivity.this, "", 12, Ui.TXT, false);
+                nom.setLines(2);
+                nom.setEllipsize(TextUtils.TruncateAt.END);
+                nom.setGravity(Gravity.CENTER);
+                carte.addView(cadre, lp(-1, Ui.dp(TvKouameActivity.this, 130), 0f, 0, 0));
+                carte.addView(nom, lp(-1, -2, 0f, 4, 0));
+            }
+            Chaine c = affichees.get(i);
+            FrameLayout cadre = (FrameLayout) carte.getChildAt(0);
+            TextView initiales = (TextView) cadre.getChildAt(0);
+            ImageView image = (ImageView) cadre.getChildAt(1);
+            Bitmap b = c.logo.isEmpty() ? null : images.get(c.logo);
+            image.setImageBitmap(b);
+            initiales.setText(b != null ? "" : c.nom.substring(0, Math.min(2, c.nom.length())).toUpperCase(Locale.ROOT));
+            ((TextView) carte.getChildAt(1)).setText(c.nom);
+            if (b == null && !c.logo.isEmpty() && demandees.add(c.logo)) chargerImage(c.logo);
+            return carte;
+        }
+    }
+
+    void chargerImage(String adresse) {
+        telechargeur.execute(() -> {
+            Bitmap b = null;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(adresse).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(10000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13)");
+                ByteArrayOutputStream tout = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while (tout.size() < 2000000 && (n = in.read(buf)) > 0) tout.write(buf, 0, n);
+                }
+                byte[] d = tout.toByteArray();
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(d, 0, d.length, o);
+                o.inSampleSize = 1;
+                while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 320) o.inSampleSize *= 2;
+                o.inJustDecodeBounds = false;
+                b = BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            if (b == null) return;          // image absente : les initiales restent
+            final Bitmap ok = b;
+            runOnUiThread(() -> {
+                images.put(adresse, ok);
+                demandees.remove(adresse);
+                adapter.notifyDataSetChanged();
+            });
+        });
     }
 
     @Override
@@ -698,6 +866,7 @@ public class TvKouameActivity extends Activity {
     protected void onDestroy() {
         arret = true;
         sauver();
+        telechargeur.shutdownNow();
         if (player != null) { player.release(); player = null; }
         super.onDestroy();
     }

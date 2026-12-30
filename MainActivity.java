@@ -3,17 +3,35 @@ package com.example.matv;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ListView;
 import android.view.Gravity;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
-/** Accueil : carte d'en-tête, tuiles, programme récent et barre du bas. */
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Accueil : tuiles, programmes de TV Célestin par catégorie et chaînes de TV Kouamé. */
 public class MainActivity extends Activity {
 
-    private LinearLayout recents;
+    private ListView liste;
+    private final List<Object> lignes = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -45,13 +63,11 @@ public class MainActivity extends Activity {
                 tuile("🗓", "Programme", ProgrammeActivity.class, false),
                 tuile("⚙", "Paramètres", SettingsActivity.class, false)), 8);
 
-        Ui.ajouter(contenu, Ui.texte(this, "Programme récent", 18, Ui.TXT, true), 18);
-        recents = colonne();
-        Ui.ajouter(contenu, recents, 8);
-
-        ScrollView defile = new ScrollView(this);
-        defile.addView(contenu);
-        page.addView(defile, new LinearLayout.LayoutParams(-1, 0, 1));
+        liste = new ListView(this);
+        liste.setDivider(null);
+        liste.addHeaderView(contenu, null, false);
+        liste.setAdapter(sections);
+        page.addView(liste, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout bas = new LinearLayout(this);
         bas.setBackgroundColor(0xFFFFFFFF);
@@ -85,21 +101,198 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        recents.removeAllViews();
-        try {
-            JSONArray a = new JSONArray(getSharedPreferences("celestin", MODE_PRIVATE).getString("programme", "[]"));
-            for (int i = 0; i < Math.min(5, a.length()); i++) {
-                TextView t = Ui.texte(this, "▶  " + a.getJSONObject(i).getString("titre"), 15, Ui.TXT, false);
-                int p = Ui.dp(this, 12);
-                t.setPadding(p, p, p, p);
-                t.setBackground(Ui.rond(0xFFF0F0F4, 14, this));
-                Ui.tactile(t);
-                t.setOnClickListener(v -> startActivity(new Intent(this, CelestinActivity.class)));
-                Ui.ajouter(recents, t, 6);
+        lignes.clear();
+        ajouterCelestin();
+        ajouterChaines();
+        sections.notifyDataSetChanged();
+    }
+
+    // ---------- Grille de TV Célestin : en direct puis à suivre ----------
+
+    private void ajouterCelestin() {
+        lignes.add("🎬 TV Célestin");
+        Planning.completer(this);
+        long maintenant = System.currentTimeMillis();
+        List<JSONObject> aVenir = new ArrayList<>();
+        for (JSONObject o : Planning.tout(this)) if (Planning.fin(o) > maintenant) aVenir.add(o);
+        for (int i = 0; i < aVenir.size(); i += 2)
+            lignes.add(aVenir.subList(i, Math.min(i + 2, aVenir.size())).toArray(new JSONObject[0]));
+        if (aVenir.isEmpty())
+            lignes.add(new Info("Aucun film à diffuser. Touchez ici pour actualiser les vidéos.", FilmsYoutubeActivity.class));
+        lignes.add(new Info("📅 Voir les programmes par date", null));
+    }
+
+    private void historique() {
+        Map<String, StringBuilder> jours = new LinkedHashMap<>();
+        for (JSONObject o : Planning.tout(this)) {
+            String j = Planning.jour(o.optLong("h"));
+            if (!jours.containsKey(j)) jours.put(j, new StringBuilder());
+            jours.get(j).append(Planning.heure(o.optLong("h"))).append("  ").append(o.optString("titre")).append("\n\n");
+        }
+        if (jours.isEmpty()) {
+            android.widget.Toast.makeText(this, "Aucun programme enregistré.", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> dates = new ArrayList<>(jours.keySet());
+        Collections.reverse(dates);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Programmes par date")
+                .setItems(dates.toArray(new String[0]), (d, i) -> new android.app.AlertDialog.Builder(this)
+                        .setTitle(dates.get(i))
+                        .setMessage(jours.get(dates.get(i)))
+                        .setPositiveButton("← Retour", (x, y) -> historique())
+                        .show())
+                .setNegativeButton("Fermer", null)
+                .show();
+    }
+
+    private static String icone(String categorie) {
+        switch (categorie) {
+            case "Point d'accord": return "🤝";
+            case "Prédications LMTV": return "🙏";
+            case "Musique chrétienne": return "🎵";
+            case "Vidéos chrétiennes": return "✝";
+            case "IA": return "🤖";
+            case "Nigeria": return "🇳🇬";
+            case "Ghana": return "🇬🇭";
+            case "Chine": return "🇨🇳";
+            default: return "📁";
+        }
+    }
+
+    private static String duree(int s) {
+        if (s <= 0) return "";
+        if (s < 60) return s + " s";
+        int h = s / 3600, m = (s % 3600) / 60;
+        return h == 0 ? m + " min" : h + " h " + (m < 10 ? "0" : "") + m;
+    }
+
+    // ---------- Chaînes de TV Kouamé qui marchent ----------
+
+    private void ajouterChaines() {
+        List<String[]> chaines = new ArrayList<>();      // {nom, pays, adresse, logo}
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(new File(getFilesDir(), "affiches.tsv")), "UTF-8"))) {
+            String l;
+            while ((l = r.readLine()) != null) {
+                String[] t = l.split("\t");
+                if (t.length >= 3) chaines.add(new String[]{t[0], t[1], t[2], t.length > 3 ? t[3] : ""});
             }
-        } catch (Exception ignore) { }
-        if (recents.getChildCount() == 0)
-            recents.addView(Ui.texte(this, "Aucun programme validé.", 14, Ui.TXT2, false));
+        } catch (Exception ignore) { }      // pas encore d'analyse
+        final String ordre = "BJ,TG,CI,NE,BF,SN,NG,GH";
+        Collections.sort(chaines, (x, y) -> {
+            int a = x[1].isEmpty() ? -1 : ordre.indexOf(x[1]), b = y[1].isEmpty() ? -1 : ordre.indexOf(y[1]);
+            int r = Integer.compare(a < 0 ? 1000 : a, b < 0 ? 1000 : b);
+            return r != 0 ? r : x[0].compareToIgnoreCase(y[0]);
+        });
+        lignes.add("📺 TV Kouamé (" + chaines.size() + " chaînes)");
+        if (chaines.isEmpty())
+            lignes.add(new Info("Aucune chaîne pour l'instant. Touchez ici pour lancer la recherche.", TvKouameActivity.class));
+        for (int i = 0; i < chaines.size(); i += 3)
+            lignes.add(chaines.subList(i, Math.min(i + 3, chaines.size())).toArray(new String[0][]));
+    }
+
+    // ---------- Affichage ----------
+
+    private static final class Info {
+        final String texte;
+        final Class<?> ecran;
+        Info(String t, Class<?> e) { texte = t; ecran = e; }
+    }
+
+    private final BaseAdapter sections = new BaseAdapter() {
+        @Override public int getCount() { return lignes.size(); }
+        @Override public Object getItem(int i) { return lignes.get(i); }
+        @Override public long getItemId(int i) { return i; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int i) { return false; }
+        @Override public int getViewTypeCount() { return 4; }
+        @Override public int getItemViewType(int i) {
+            Object o = lignes.get(i);
+            return o instanceof String ? 0 : o instanceof JSONObject[] ? 1 : o instanceof Info ? 2 : 3;
+        }
+
+        @Override public View getView(int i, View vieux, ViewGroup parent) {
+            Object o = lignes.get(i);
+            int m = Ui.dp(MainActivity.this, 14);
+            if (o instanceof String || o instanceof Info) {
+                boolean titre = o instanceof String;
+                TextView t = vieux != null ? (TextView) vieux
+                        : Ui.texte(MainActivity.this, "", titre ? 18 : 14, titre ? Ui.TXT : Ui.TXT2, titre);
+                t.setPadding(m, titre ? m : m / 2, m, m / 2);
+                t.setText(titre ? (String) o : ((Info) o).texte);
+                if (!titre) t.setOnClickListener(v -> {
+                    if (((Info) o).ecran == null) historique();
+                    else startActivity(new Intent(MainActivity.this, ((Info) o).ecran));
+                });
+                return t;
+            }
+            if (o instanceof JSONObject[]) {
+                JSONObject[] duo = (JSONObject[]) o;
+                LinearLayout r = vieux != null ? (LinearLayout) vieux : new LinearLayout(MainActivity.this);
+                r.setPadding(m, 0, m, Ui.dp(MainActivity.this, 10));
+                r.removeAllViews();
+                for (int k = 0; k < 2; k++) {
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                    lp.setMargins(Ui.dp(MainActivity.this, 4), 0, Ui.dp(MainActivity.this, 4), 0);
+                    r.addView(k < duo.length ? carteVideo(duo[k]) : new View(MainActivity.this), lp);
+                }
+                return r;
+            }
+            String[][] trio = (String[][]) o;
+            LinearLayout r = vieux != null ? (LinearLayout) vieux : new LinearLayout(MainActivity.this);
+            r.setPadding(m, 0, m, Ui.dp(MainActivity.this, 10));
+            r.removeAllViews();
+            for (int k = 0; k < 3; k++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.setMargins(Ui.dp(MainActivity.this, 3), 0, Ui.dp(MainActivity.this, 3), 0);
+                r.addView(k < trio.length ? carteChaine(trio[k]) : new View(MainActivity.this), lp);
+            }
+            return r;
+        }
+    };
+
+    private View carte(String image, String secours, int hauteur, String nom, String detail) {
+        LinearLayout c = colonne();
+        FrameLayout cadre = new FrameLayout(this);
+        cadre.setBackground(Ui.rond(0xFF23232B, 12, this));
+        TextView t = Ui.texte(this, secours, 24, 0xFFFFFFFF, true);
+        t.setGravity(Gravity.CENTER);
+        ImageView v = new ImageView(this);
+        int m = Ui.dp(this, 4);
+        v.setPadding(m, m, m, m);
+        cadre.addView(t, new FrameLayout.LayoutParams(-1, -1));
+        cadre.addView(v, new FrameLayout.LayoutParams(-1, -1));
+        Images.charger(v, image);
+        c.addView(cadre, new LinearLayout.LayoutParams(-1, Ui.dp(this, hauteur)));
+        TextView n = Ui.texte(this, nom, 12, Ui.TXT, false);
+        n.setLines(2);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(n);
+        if (!detail.isEmpty()) c.addView(Ui.texte(this, detail, 11, Ui.TXT2, false));
+        Ui.tactile(c);
+        return c;
+    }
+
+    private View carteChaine(String[] ch) {
+        View c = carte(ch[3], ch[0].substring(0, Math.min(2, ch[0].length())).toUpperCase(), 90, ch[0], "");
+        c.setOnClickListener(v -> startActivity(new Intent(this, TvKouameActivity.class).putExtra("url", ch[2])));
+        return c;
+    }
+
+    private View carteVideo(JSONObject o) {
+        long h = o.optLong("h");
+        boolean direct = h <= System.currentTimeMillis();
+        String horaire = direct ? "🔴 EN DIRECT depuis " + Planning.heure(h) : "⏰ " + Planning.heure(h);
+        String categorie = o.optString("c", "Mes vidéos");
+        View c = carte("https://i.ytimg.com/vi/" + o.optString("id") + "/mqdefault.jpg", "🎬", 100,
+                o.optString("titre"), horaire + "\n" + icone(categorie) + " " + categorie + " · ⏱ " + duree(o.optInt("d")));
+        c.setOnClickListener(v -> {
+            if (direct) startActivity(new Intent(this, CelestinActivity.class));
+            else android.widget.Toast.makeText(this, "Diffusion à " + Planning.heure(h),
+                    android.widget.Toast.LENGTH_SHORT).show();
+        });
+        return c;
     }
 
     private LinearLayout colonne() {
