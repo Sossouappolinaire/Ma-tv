@@ -33,6 +33,29 @@ final class Supabase {
         }
     }
 
+    /** Chaînes vérifiées par le serveur : [nom, pays, adresse, logo, français]. Null si indisponible. */
+    static org.json.JSONArray tvChaines() {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("https://nhsdckpvykikrgsntisw.supabase.co/rest/v1/rpc/tv_chaines_public").openConnection();
+            c.setRequestMethod("POST");
+            c.setRequestProperty("apikey", "sb_publishable_K8q5huqPUKBj6njcIt11SA_tLay1eqy");
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setDoOutput(true);
+            try (OutputStream o = c.getOutputStream()) { o.write("{}".getBytes("UTF-8")); }
+            if (c.getResponseCode() != 200) return null;
+            try (Scanner s = new Scanner(c.getInputStream(), "UTF-8")) {
+                return new org.json.JSONArray(s.useDelimiter("\\A").next());
+            }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     static String duree(long ms) {
         if (ms <= 0) return "durée inconnue";
         long s = (ms + 500) / 1000;

@@ -144,6 +144,7 @@ public class TvKouameActivity extends Activity {
         });
         ajouter(etRecherche, 8);
 
+
         panneauScan = new LinearLayout(this);
         panneauScan.setOrientation(LinearLayout.VERTICAL);
         panneauScan.setBackground(Ui.rond(0xFFF0F0F4, 14, this));
@@ -163,6 +164,23 @@ public class TvKouameActivity extends Activity {
             if (scanEnCours) { relancer = true; arret = true; Ui.occupe(bScan, "Redémarrage…"); }
             else rechercherANouveau();
         });
+        EditText etCode = new EditText(this);
+        etCode.setHint("Code chaîne");
+        etCode.setSingleLine();
+        Button bCode = Ui.bouton(this, "📥 Importer", Ui.VIOLET);
+        bCode.setOnClickListener(v -> {
+            if (!etCode.getText().toString().trim().equalsIgnoreCase("arrow")) {
+                Toast.makeText(this, "Code chaîne incorrect", Toast.LENGTH_SHORT).show();
+            } else if (scanEnCours) {
+                Toast.makeText(this, "Arrêtez d'abord la recherche", Toast.LENGTH_SHORT).show();
+            } else {
+                prefs.edit().putBoolean("code_ok", true).apply();
+                etCode.setText("");
+                importerDepuisBase();
+            }
+        });
+        panneauScan.addView(etCode);
+        panneauScan.addView(bCode, lp(-1, -2, 0f, 6, 0));
         panneauScan.addView(tvScan);
         panneauScan.addView(progres, lp(-1, -2, 0f, 6, 0));
         panneauScan.addView(bScan, lp(-1, -2, 0f, 6, 0));
@@ -242,19 +260,32 @@ public class TvKouameActivity extends Activity {
         for (int i = 0; voulue != null && i < affichees.size(); i++)
             if (affichees.get(i).url.equals(voulue)) { direct = true; jouer(i); break; }
 
-        // Analyse automatique : seulement la première fois, ou pour finir une analyse interrompue
-        boolean fini = prefs.getBoolean("fini", false);
-        if (prefs.getBoolean("pause", false)) {
-            tvScan.setText("⏸ Recherche en pause : " + nbMarche() + " chaînes qui marchent");
-            bScan.setText("▶ Continuer");
-        } else if (!fini || nbMarche() == 0) {
-            lancerScan();
-        } else {
-            tvScan.setText("✅ " + nbMarche() + " chaînes enregistrées");
-            progres.setMax(1);
-            progres.setProgress(1);
-            bScan.setVisibility(View.GONE);
-        }
+        // La base n'est lue qu'après saisie du code chaîne (retenu ensuite sur ce téléphone)
+        bScan.setVisibility(View.GONE);
+        if (prefs.getBoolean("code_ok", false)) importerDepuisBase();
+        else tvScan.setText("Tapez le code chaîne puis « Importer »");
+    }
+
+    void importerDepuisBase() {
+        tvScan.setText("Importation des chaînes…");
+        progres.setIndeterminate(true);
+        new Thread(() -> {
+            int recues = importerServeur(this);
+            runOnUiThread(() -> {
+                if (isDestroyed() || scanEnCours) return;
+                progres.setIndeterminate(false);
+                if (recues == 0) {
+                    tvScan.setText("⚠ Importation impossible. Vérifiez la connexion et réessayez.");
+                    return;
+                }
+                synchronized (marche) { marche.clear(); urlsMarche.clear(); }
+                chargerMarche();
+                if (courant < 0) { majPaysMarche(); filtrer(); }
+                tvScan.setText("✅ " + nbMarche() + " chaînes, mises à jour par le serveur");
+                progres.setMax(1);
+                progres.setProgress(1);
+            });
+        }).start();
     }
 
     LinearLayout.LayoutParams lp(int l, int h, float poids, int haut, int gauche) {
@@ -302,6 +333,15 @@ public class TvKouameActivity extends Activity {
 
     /** Catégorie d'après le nom affiché : « Nom  (Groupe iptv-org) ». */
     static String categorie(String nom) {
+        String connue = CATEGORIES_CONNUES.get(nom);
+        if (connue == null) CATEGORIES_CONNUES.put(nom, connue = calculerCategorie(nom));
+        return connue;
+    }
+
+    private static final java.util.Map<String, String> CATEGORIES_CONNUES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String calculerCategorie(String nom) {
         String n = norm(nom), groupe = "";
         Matcher m = Pattern.compile("\\s{2}\\(([^()]*)\\)$").matcher(n);
         if (m.find()) {
@@ -338,7 +378,7 @@ public class TvKouameActivity extends Activity {
 
     void majFrancais() {
         StringBuilder sb = new StringBuilder();
-        for (String langue : new String[]{"fra", "fon"}) try {
+        for (String langue : new String[]{"fra"}) try {
             String t = get(BASE + "languages/" + langue + ".m3u");
             if (t != null) for (Chaine c : parser(t)) sb.append(c.url).append('\n');
         } catch (Exception ignore) { }          // sans réseau : on garde l'ancienne liste
@@ -351,6 +391,29 @@ public class TvKouameActivity extends Activity {
     static int rangLangue(String url, String cc) {
         if (FRANCAIS.contains(url)) return 0;
         return !cc.isEmpty() && "BJ,TG,CI,NE,BF,SN,ML,GN,GA,CG,CD,FR".contains(cc) ? 0 : 1;
+    }
+
+    /** Ajoute à la liste enregistrée les chaînes vérifiées par Supabase. Renvoie le nombre reçu. */
+    static synchronized int importerServeur(android.content.Context contexte) {
+        org.json.JSONArray a = Supabase.tvChaines();
+        if (a == null || a.length() == 0) return 0;
+        try {
+            File f = new File(contexte.getFilesDir(), "affiches.tsv");
+            java.util.Map<String, String> lignes = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONArray x = a.getJSONArray(i);
+                String url = x.getString(2);
+                lignes.put(url, x.getString(0).replace('\t', ' ') + "\t" + x.getString(1) + "\t" + url
+                        + "\t" + x.optString(3));
+                if (x.optBoolean(4)) FRANCAIS.add(url);
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String l : lignes.values()) sb.append(l).append('\n');
+            ecrire(f, sb.toString());
+            return a.length();
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     static int rangCategorie(String categorie) {
@@ -612,6 +675,31 @@ public class TvKouameActivity extends Activity {
         return r;
     }
 
+    /** Comme get(), en affichant ce qui est déjà reçu : utile quand la connexion est lente. */
+    String telechargerListe(String adresse) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(adresse).openConnection();
+        c.setRequestProperty("User-Agent", "MaTV/1.0");
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        if (c.getResponseCode() != 200) return null;
+        ByteArrayOutputStream tout = new ByteArrayOutputStream();
+        try (InputStream in = c.getInputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            long affiche = 0;
+            while (!arret && (n = in.read(buf)) > 0) {
+                tout.write(buf, 0, n);
+                if (System.currentTimeMillis() - affiche > 1000) {
+                    affiche = System.currentTimeMillis();
+                    int ko = tout.size() / 1024;
+                    runOnUiThread(() -> tvScan.setText("Téléchargement de la liste : " + ko
+                            + " Ko  ·  " + nbMarche() + " chaînes"));
+                }
+            }
+        }
+        return arret ? null : tout.toString("UTF-8");
+    }
+
     void lancerScan() {
         if (scanEnCours) return;
         scanEnCours = true;
@@ -624,20 +712,28 @@ public class TvKouameActivity extends Activity {
         new Thread(() -> {
             boolean termine = false;
             try {
-                File cache = new File(getFilesDir(), "index.m3u");
+                File cache = new File(getFilesDir(), "fra.m3u");
                 List<Chaine> tous = null;
-                int debut = prefs.getInt("index3", 0);
-                if (debut > 0 && !prefs.getBoolean("fini", false) && cache.exists()) {
+                int debut = prefs.getInt("index4", 0);
+                if (debut > 0 && !prefs.getBoolean("fini4", false) && cache.exists()) {
                     tous = dedoublonner(parser(lire(cache)));
                     if (debut >= tous.size()) tous = null;
                 }
                 if (tous == null) {
                     debut = 0;
-                    String t = get(BASE + "index.m3u");     // liste fraîche : nouvelles chaînes incluses
+                    String t = telechargerListe(BASE + "languages/fra.m3u");     // chaînes en français seulement
                     if (t == null) throw new Exception("index introuvable");
                     ecrire(cache, t);
                     tous = dedoublonner(parser(t));
-                    prefs.edit().putInt("index3", 0).putBoolean("fini", false).apply();
+                    // on retire les chaînes enregistrées qui ne sont pas en français
+                    Set<String> enFrancais = new HashSet<>();
+                    for (Chaine c : tous) enFrancais.add(c.url);
+                    if (!enFrancais.isEmpty()) synchronized (marche) {
+                        for (int k = marche.size() - 1; k >= 0; k--)
+                            if (!enFrancais.contains(marche.get(k).url)) marche.remove(k);
+                        urlsMarche.retainAll(enFrancais);
+                    }
+                    prefs.edit().putInt("index4", 0).putBoolean("fini4", false).apply();
                 }
                 if (debut == 0 || FRANCAIS.isEmpty()) majFrancais();
                 // Bénin, voisins et francophones testés en premier : résultats utiles plus vite
@@ -671,9 +767,16 @@ public class TvKouameActivity extends Activity {
                         });
                     }
                     pool.invokeAll(taches);
-                    if (!arret) retirer(mortes);
                     if (!arret) {
-                        prefs.edit().putInt("index3", fin).apply();
+                        Set<String> enregistrees = new HashSet<>();
+                        for (int j = i; j < fin; j++) enregistrees.add(aTester.get(j).url);
+                        synchronized (marche) { enregistrees.retainAll(urlsMarche); }
+                        int total_ = enregistrees.size();
+                        enregistrees.retainAll(mortes);
+                        if (enregistrees.size() * 2 <= total_) retirer(mortes);
+                    }
+                    if (!arret) {
+                        prefs.edit().putInt("index4", fin).apply();
                         sauver();
                         runOnUiThread(this::apresLot);
                         i = fin;
@@ -682,7 +785,7 @@ public class TvKouameActivity extends Activity {
                 pool.shutdownNow();
                 termine = !arret && i >= total;
                 if (termine)
-                    prefs.edit().putBoolean("fini", true)
+                    prefs.edit().putBoolean("fini4", true)
                             .putLong("date", System.currentTimeMillis()).apply();
             } catch (Exception ignored) {
             }
@@ -894,7 +997,7 @@ public class TvKouameActivity extends Activity {
     }
 
     void rechercherANouveau() {
-        prefs.edit().putInt("index3", 0).putBoolean("fini", false).apply();
+        prefs.edit().putInt("index4", 0).putBoolean("fini4", false).apply();
         lancerScan();
     }
 

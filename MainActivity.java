@@ -52,13 +52,12 @@ public class MainActivity extends Activity {
         Ui.ajouter(carte, rangee(0xFFFFFFFF,
                 tuile("📺", "TV Kouamé", TvKouameActivity.class, false),
                 tuile("🎬", "TV Célestin", CelestinActivity.class, false),
-                tuile("▶", "TV YouTube", FilmsYoutubeActivity.class, true),
+                tuile("▶", "YouTube", YoutubeActivity.class, false),
                 tuile("📡", "Chaînes", ChainesActivity.class, false)), 16);
         contenu.addView(carte);
 
         Ui.ajouter(contenu, Ui.texte(this, "Menu", 18, Ui.TXT, true), 18);
         Ui.ajouter(contenu, rangee(0xFFFFF4CC,
-                tuile("🔎", "YouTube", YoutubeActivity.class, false),
                 tuile("🎞", "Films", FilmsYoutubeActivity.class, false),
                 tuile("🗓", "Programme", ProgrammeActivity.class, false),
                 tuile("⚙", "Paramètres", SettingsActivity.class, false)), 8);
@@ -101,10 +100,30 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        importerChaines();
         lignes.clear();
         ajouterCelestin();
         ajouterChaines();
         sections.notifyDataSetChanged();
+    }
+
+    private long importe;
+
+    /** Importe les chaînes du serveur à l'ouverture (au plus toutes les 10 minutes). */
+    private void importerChaines() {
+        if (!getSharedPreferences("tvkouame_affiches", MODE_PRIVATE).getBoolean("code_ok", false)) return;
+        if (System.currentTimeMillis() - importe < 600_000L) return;
+        importe = System.currentTimeMillis();
+        new Thread(() -> {
+            if (TvKouameActivity.importerServeur(this) == 0) { importe = 0; return; }
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                lignes.clear();
+                ajouterCelestin();
+                ajouterChaines();
+                sections.notifyDataSetChanged();
+            });
+        }).start();
     }
 
     // ---------- Grille de TV Célestin : en direct puis à suivre ----------
@@ -206,7 +225,7 @@ public class MainActivity extends Activity {
         });
         lignes.add("📺 TV Kouamé (" + chaines.size() + " chaînes)");
         if (chaines.isEmpty())
-            lignes.add(new Info("Aucune chaîne pour l'instant. Touchez ici pour lancer la recherche.", TvKouameActivity.class));
+            lignes.add(new Info("Aucune chaîne pour l'instant. Touchez ici et tapez le code chaîne.", TvKouameActivity.class));
         for (int i = 0; i < chaines.size(); ) {
             String k = TvKouameActivity.categorie(chaines.get(i)[0]);
             int fin = i;

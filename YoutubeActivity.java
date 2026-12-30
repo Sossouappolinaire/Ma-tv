@@ -23,6 +23,8 @@ public class YoutubeActivity extends Activity {
     private static final Pattern ID = Pattern.compile("(?:[?&]v=|/shorts/|/live/|youtu\\.be/)([A-Za-z0-9_-]{11})");
     private WebView web;
     private Button importer;
+    private android.view.View video;   // vidéo en plein écran
+    private android.webkit.WebChromeClient.CustomViewCallback finVideo;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -37,6 +39,19 @@ public class YoutubeActivity extends Activity {
         android.widget.ProgressBar barre = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override
+            public void onShowCustomView(android.view.View v, CustomViewCallback fin) {
+                if (video != null) { fin.onCustomViewHidden(); return; }
+                video = v;
+                finVideo = fin;
+                v.setBackgroundColor(0xFF000000);
+                ((android.view.ViewGroup) getWindow().getDecorView()).addView(v,
+                        new android.widget.FrameLayout.LayoutParams(-1, -1));
+            }
+
+            @Override
+            public void onHideCustomView() { quitterPleinEcran(); }
+
+            @Override
             public void onProgressChanged(WebView v, int n) {
                 barre.setProgress(n);
                 barre.setVisibility(n < 100 ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -44,7 +59,9 @@ public class YoutubeActivity extends Activity {
         });
         page.addView(Ui.retour(this));
         page.addView(barre, new LinearLayout.LayoutParams(-1, -2));
-        web.loadUrl("https://m.youtube.com");
+        String recherche = getIntent().getStringExtra("recherche");
+        web.loadUrl(recherche == null || recherche.isEmpty() ? "https://m.youtube.com"
+                : "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(recherche));
         importer = Ui.bouton(this, "➕ Importer cette vidéo", Ui.VIOLET);
         importer.setOnClickListener(v -> importer());
         page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -96,9 +113,17 @@ public class YoutubeActivity extends Activity {
 
     private void dire(String t) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show(); }
 
+    private void quitterPleinEcran() {
+        if (video == null) return;
+        ((android.view.ViewGroup) getWindow().getDecorView()).removeView(video);
+        video = null;
+        finVideo.onCustomViewHidden();
+    }
+
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
+        if (video != null) quitterPleinEcran();
+        else if (web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 
