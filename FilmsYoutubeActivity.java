@@ -495,7 +495,7 @@ public class FilmsYoutubeActivity extends Activity {
         lecteur.getSettings().setDomStorageEnabled(true);
         lecteur.getSettings().setMediaPlaybackRequiresUserGesture(false);
         String html = "<style>body{margin:0;background:#000}#p{width:100vw;height:100vh}</style><div id='p'></div>"
-                + "<script src='https://www.youtube.com/iframe_api'></script><script>"
+                + PleinEcran.ETIRER + "<script src='https://www.youtube.com/iframe_api'></script><script>"
                 + "var v=" + new JSONArray(ids) + ",i=" + depart + ",p,e=0;"
                 + "function suite(){i=(i+1)%v.length;p.loadVideoById(v[i]);}"
                 + "function onYouTubeIframeAPIReady(){p=new YT.Player('p',{videoId:v[i],"
@@ -504,6 +504,8 @@ public class FilmsYoutubeActivity extends Activity {
                 + "onError:function(){if(++e<v.length)suite();}}});}</script>";
         client = LecteurYoutube.charger(lecteur, "https://" + getPackageName(), html);
         addContentView(lecteur, new LinearLayout.LayoutParams(-1, -1));
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        PleinEcran.activer(this, true);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -514,6 +516,8 @@ public class FilmsYoutubeActivity extends Activity {
         ((android.view.ViewGroup) lecteur.getParent()).removeView(lecteur);
         lecteur.destroy();
         lecteur = null;
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        PleinEcran.activer(this, false);
     }
 
     @Override

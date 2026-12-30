@@ -66,7 +66,35 @@ public class SettingsActivity extends Activity {
             }).start();
         });
         Ui.ajouter(root, vider, 12);
+        Button genres = Ui.bouton(this, "🎯 Mes préférences TV Célestin", Ui.VIOLET);
+        genres.setOnClickListener(v -> choisirGenres());
+        Ui.ajouter(root, genres, 12);
         setContentView(root);
+    }
+
+    /** Cases à cocher : TV Célestin ne programme que les genres choisis. */
+    private void choisirGenres() {
+        java.util.Set<String> exclus = Planning.exclus(this);
+        boolean[] coches = new boolean[Planning.GENRES.length];
+        for (int i = 0; i < coches.length; i++) coches[i] = !exclus.contains(Planning.GENRES[i]);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Que voulez-vous voir ?")
+                .setMultiChoiceItems(Planning.GENRES, coches, (d, i, coche) -> coches[i] = coche)
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Enregistrer", (d, w) -> {
+                    java.util.Set<String> refuses = new java.util.HashSet<>();
+                    for (int i = 0; i < coches.length; i++)
+                        if (!coches[i]) refuses.add(Planning.GENRES[i]);
+                    if (refuses.size() == coches.length) {
+                        android.widget.Toast.makeText(this, "Cochez au moins un genre.",
+                                android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    getSharedPreferences("celestin", MODE_PRIVATE).edit()
+                            .putStringSet("genres_exclus", refuses).putBoolean("auto", true).apply();
+                    Planning.liberer(this);     // la suite du programme est refaite
+                })
+                .show();
     }
 
     private static long taille(java.io.File f) {

@@ -78,6 +78,17 @@ final class Planning {
             "Film Afrique", "En fon", "Film Action", "URHC TV", "Film", "Musique chrétienne", "Film Chine",
             "Vidéos Chine et IA", "Film Afrique", "Vidéos chrétiennes", "Film IA"};
 
+    /** Genres que l'utilisateur peut cocher pour TV Célestin (noms utilisés par la rotation). */
+    static final String[] GENRES = {"Point d'accord", "Prédications LMTV", "Vidéos chrétiennes",
+            "Musique chrétienne", "URHC TV", "URHC Chants", "En fon", "Film Action", "Film Afrique",
+            "Film Chine", "Film IA", "Film", "Vidéos Chine et IA", "Vidéos françaises"};
+
+    /** Genres décochés. Vide au départ : tout est diffusé. */
+    static Set<String> exclus(Context c) {
+        return new HashSet<>(c.getSharedPreferences("celestin", 0)
+                .getStringSet("genres_exclus", new HashSet<String>()));
+    }
+
     /** Groupe d'une vidéo dans la rotation, ou null si sa durée ne convient pas. */
     private static String groupe(JSONObject v) {
         String c = v.optString("c");
@@ -149,10 +160,11 @@ final class Planning {
 
         Map<String, List<JSONObject>> reserve = new HashMap<>();
         List<JSONObject> videos = videos(c);
+        Set<String> exclus = exclus(c);
         for (int passe = 0; passe < 2; passe++)                 // nouveautés d'abord
             for (JSONObject v : videos) {
                 String g = groupe(v);
-                if (g == null || v.optBoolean("n") != (passe == 0) || pris.contains(v.optString("id"))) continue;
+                if (g == null || exclus.contains(g) || v.optBoolean("n") != (passe == 0) || pris.contains(v.optString("id"))) continue;
                 if (!reserve.containsKey(g)) reserve.put(g, new ArrayList<>());
                 reserve.get(g).add(v);
             }

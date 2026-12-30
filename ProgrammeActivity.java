@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.Toast;
@@ -22,7 +21,6 @@ import java.util.Map;
 /** Programme : on coche des vidéos (l'ordre des coches = ordre de passage), puis on valide. */
 public class ProgrammeActivity extends Activity {
 
-    static final String PUB = "Si tu as besoin de gravier et que tu es à Parakou, appelle ce numéro : +229 97 80 88 85";
 
     @Override
     protected void onCreate(Bundle b) {
@@ -55,11 +53,6 @@ public class ProgrammeActivity extends Activity {
             else choix.remove(ids.get(pos));
         });
 
-        EditText pub = new EditText(this);
-        pub.setHint("Publications (une par ligne)");
-        pub.setMaxLines(3);
-        pub.setText(prog.getString("pub", PUB));
-
         Button valider = Ui.bouton(this, "✅ Valider le programme", Ui.VIOLET);
         valider.setOnClickListener(v -> {
             if (choix.isEmpty()) {
@@ -70,7 +63,7 @@ public class ProgrammeActivity extends Activity {
                 JSONArray a = new JSONArray();
                 for (Map.Entry<String, String> e : choix.entrySet())
                     a.put(new JSONObject().put("id", e.getKey()).put("titre", e.getValue()));
-                prog.edit().putString("programme", a.toString()).putString("pub", pub.getText().toString().trim()).putBoolean("auto", false).apply();
+                prog.edit().putString("programme", a.toString()).putBoolean("auto", false).apply();
                 int refuses = Planning.choisir(this, choix.keySet());
                 if (refuses > 0)
                     Toast.makeText(this, refuses + " film(s) déjà diffusé(s), non reprogrammé(s).", Toast.LENGTH_LONG).show();
@@ -85,11 +78,10 @@ public class ProgrammeActivity extends Activity {
         page.addView(Ui.texte(this, ids.isEmpty() ? "Importez d'abord vos vidéos dans « Films YouTube »."
                 : "Cochez les vidéos du programme", 18, Ui.TXT, true));
         page.addView(liste, new LinearLayout.LayoutParams(-1, 0, 1));
-        page.addView(pub);
         page.addView(valider);
         Button auto = Ui.bouton(this, "🔄 Programme automatique", Ui.TXT);
         auto.setOnClickListener(v -> {
-            prog.edit().putBoolean("auto", true).putString("pub", pub.getText().toString().trim()).apply();
+            prog.edit().putBoolean("auto", true).apply();
             Planning.liberer(this);
             startActivity(new Intent(this, CelestinActivity.class));
             finish();

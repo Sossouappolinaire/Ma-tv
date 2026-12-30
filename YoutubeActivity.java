@@ -46,6 +46,9 @@ public class YoutubeActivity extends Activity {
                 v.setBackgroundColor(0xFF000000);
                 ((android.view.ViewGroup) getWindow().getDecorView()).addView(v,
                         new android.widget.FrameLayout.LayoutParams(-1, -1));
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                PleinEcran.activer(YoutubeActivity.this, true);
+                web.evaluateJavascript("var m=document.querySelector('video');if(m)m.style.objectFit='fill';", null);
             }
 
             @Override
@@ -117,6 +120,9 @@ public class YoutubeActivity extends Activity {
         if (video == null) return;
         ((android.view.ViewGroup) getWindow().getDecorView()).removeView(video);
         video = null;
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        PleinEcran.activer(this, false);
+        web.evaluateJavascript("var m=document.querySelector('video');if(m)m.style.objectFit='';", null);
         finVideo.onCustomViewHidden();
     }
 

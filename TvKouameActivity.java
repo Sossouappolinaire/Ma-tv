@@ -79,6 +79,14 @@ public class TvKouameActivity extends Activity {
 
     SharedPreferences prefs;
     volatile boolean arret = false, scanEnCours = false;
+    View logoHaut;
+    boolean modeFavoris = false;
+    LinearLayout barreFavoris;
+    Button bReduireVideo;
+    private final Runnable cacherBarre = () -> barreFavoris.setVisibility(View.GONE);
+    android.widget.FrameLayout cadre;
+    LinearLayout coin;
+    android.widget.TextView bandeau;
     boolean plein = false, mini = false, direct = false, relancer = false;
     static final int GRILLE = 0, PLEIN = 1, MINI = 2;
     Button bReduire;
@@ -114,7 +122,8 @@ public class TvKouameActivity extends Activity {
         root.setPadding(p, p, p, p);
 
         ajouter(Ui.retour(this), 0);
-        Ui.logo(root, "K");        // toujours visible, même en plein écran
+        Ui.logo(root, "K");
+        logoHaut = root.getChildAt(root.getChildCount() - 1);
 
         spPays = new Spinner(this);
         spPays.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -195,8 +204,39 @@ public class TvKouameActivity extends Activity {
         vue.setOnClickListener(v -> toucherVideo());
         vue.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);   // roue pendant la connexion
         vue.setBackgroundColor(0xFF000000);
-        root.addView(vue, lp(-1, 0, 1f, 0, 0));
-        vue.setVisibility(View.GONE);
+        // En plein écran, le logo est posé sur la vidéo pour ne pas lui prendre de place
+        cadre = new android.widget.FrameLayout(this);
+        cadre.addView(vue, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        coin = new LinearLayout(this);
+        Ui.logo(coin, "K");
+        coin.setVisibility(View.GONE);
+        cadre.addView(coin, new android.widget.FrameLayout.LayoutParams(-2, -2));
+        // Favoris : un toucher affiche « Précédent » et « Suivant » par-dessus la vidéo
+        barreFavoris = new LinearLayout(this);
+        barreFavoris.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 48));   // au-dessus du bandeau
+        Button avant = Ui.bouton(this, "⏮ Précédent", 0xCC333333);
+        Button apres = Ui.bouton(this, "Suivant ⏭", 0xCC333333);
+        avant.setOnClickListener(v -> { deplacer(-1); montrerBarre(); });
+        apres.setOnClickListener(v -> { deplacer(1); montrerBarre(); });
+        barreFavoris.addView(avant, lp(0, -2, 1f, 0, 0));
+        barreFavoris.addView(apres, lp(0, -2, 1f, 0, 16));
+        bReduireVideo = Ui.bouton(this, "🔽 Réduire", 0xCC333333);
+        bReduireVideo.setOnClickListener(v -> afficherMode(MINI));
+        barreFavoris.addView(bReduireVideo, lp(0, -2, 1f, 0, 16));
+        barreFavoris.setVisibility(View.GONE);
+        cadre.addView(barreFavoris, new android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        root.addView(cadre, lp(-1, 0, 1f, 0, 0));
+        cadre.setVisibility(View.GONE);
+
+        bandeau = Ui.texte(this, "", 16, Color.WHITE, true);
+        bandeau.setSingleLine(true);
+        bandeau.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        bandeau.setMarqueeRepeatLimit(-1);
+        bandeau.setHorizontallyScrolling(true);
+        bandeau.setBackgroundColor(0xFF8E0F3A);
+        bandeau.setVisibility(View.GONE);
+        // posé sur le bas de la vidéo pour ne pas réduire sa hauteur
+        cadre.addView(bandeau, new android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         tvEtat = Ui.texte(this, "", 14, Color.WHITE, true);
         tvEtat.setGravity(Gravity.CENTER);
@@ -228,6 +268,8 @@ public class TvKouameActivity extends Activity {
         adapter = new Affiches();
         grille.setAdapter(adapter);
         grille.setOnItemClickListener((a, v, pos, id) -> jouer(pos));
+        // Appui long : ajouter ou retirer des favoris
+        grille.setOnItemLongClickListener((a, v, pos, id) -> { basculerFavori(affichees.get(pos)); return true; });
         root.addView(grille, lp(-1, 0, 1f, 8, 0));
         cachables.add(grille);
 
@@ -254,6 +296,20 @@ public class TvKouameActivity extends Activity {
         chargerMarche();
         majPaysMarche();
         filtrer();
+
+        if (getIntent().getBooleanExtra("favoris", false)) {
+            modeFavoris = true;
+            filtrer();
+            if (affichees.isEmpty()) {
+                modeFavoris = false;
+                filtrer();
+                Toast.makeText(this, "Aucun favori disponible : restez appuyé sur une chaîne pour l'ajouter.",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                direct = true;   // Retour ramène à l'accueil
+                jouer(0);
+            }
+        }
 
         // Chaîne choisie sur l'accueil : lecture directe
         String voulue = getIntent().getStringExtra("url");
@@ -303,6 +359,11 @@ public class TvKouameActivity extends Activity {
     // Les boutons de volume changent de chaîne
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
+        if (plein && barreFavoris.getVisibility() != View.VISIBLE) {   // télécommande
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT) { deplacer(-1); return true; }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { deplacer(1); return true; }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) { montrerBarre(); return true; }
+        }
         if (code == KeyEvent.KEYCODE_CHANNEL_UP) { deplacer(1); return true; }
         if (code == KeyEvent.KEYCODE_CHANNEL_DOWN) { deplacer(-1); return true; }
         if ((plein || mini) && tactile() && code == KeyEvent.KEYCODE_VOLUME_UP) { deplacer(1); return true; }
@@ -927,6 +988,11 @@ public class TvKouameActivity extends Activity {
                 ? "Aucune chaîne vérifiée pour l'instant"
                 : affichees.size() + " chaîne(s) vérifiée(s)");
 
+        if (modeFavoris) {
+            affichees.clear();
+            affichees.addAll(chainesFavorites(source));   // dans l'ordre où elles ont été choisies
+        }
+
         adapter.notifyDataSetChanged();
         courant = -1;
         for (int i = 0; enLecture != null && i < affichees.size(); i++)
@@ -960,7 +1026,65 @@ public class TvKouameActivity extends Activity {
 
     /** Un toucher sur la vidéo : réduit le plein écran, ou agrandit le petit écran. */
     void toucherVideo() {
-        afficherMode(plein ? MINI : PLEIN);
+        if (plein) {
+            if (barreFavoris.getVisibility() == View.VISIBLE) cacherBarre.run();
+            else montrerBarre();
+            return;
+        }
+        afficherMode(PLEIN);
+    }
+
+    private void montrerBarre() {
+        bReduireVideo.setVisibility(modeFavoris ? View.GONE : View.VISIBLE);
+        barreFavoris.setVisibility(View.VISIBLE);
+        cadre.removeCallbacks(cacherBarre);
+        cadre.postDelayed(cacherBarre, 5000);
+    }
+
+    // ---------- Favoris : liste ordonnée de [adresse, nom] ----------
+
+    private org.json.JSONArray favoris() {
+        try {
+            return new org.json.JSONArray(prefs.getString("favoris", "[]"));
+        } catch (org.json.JSONException e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    /** Position dans les favoris ; le nom sert de secours si l'adresse de la chaîne a changé. */
+    private int rangFavori(Chaine c) {
+        org.json.JSONArray a = favoris();
+        for (int i = 0; i < a.length(); i++) {
+            org.json.JSONArray f = a.optJSONArray(i);
+            if (f != null && (c.url.equals(f.optString(0)) || c.nom.equals(f.optString(1)))) return i;
+        }
+        return -1;
+    }
+
+    private void basculerFavori(Chaine c) {
+        org.json.JSONArray a = favoris();
+        int i = rangFavori(c);
+        if (i >= 0) a.remove(i);
+        else a.put(new org.json.JSONArray().put(c.url).put(c.nom));
+        prefs.edit().putString("favoris", a.toString()).apply();
+        adapter.notifyDataSetChanged();
+        Toast.makeText(this, (i >= 0 ? "Retirée des favoris : " : "⭐ Ajoutée aux favoris : ") + c.nom,
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private List<Chaine> chainesFavorites(List<Chaine> source) {
+        List<Chaine> liste = new ArrayList<>();
+        org.json.JSONArray a = favoris();
+        for (int i = 0; i < a.length(); i++) {
+            org.json.JSONArray f = a.optJSONArray(i);
+            if (f == null) continue;
+            Chaine trouvee = null;
+            for (Chaine c : source) if (c.url.equals(f.optString(0))) { trouvee = c; break; }
+            if (trouvee == null)
+                for (Chaine c : source) if (c.nom.equals(f.optString(1))) { trouvee = c; break; }
+            if (trouvee != null && !liste.contains(trouvee)) liste.add(trouvee);
+        }
+        return liste;
     }
 
     void fermerLecteur() {
@@ -978,8 +1102,23 @@ public class TvKouameActivity extends Activity {
         for (View v : cachables) v.setVisibility(mode == GRILLE ? View.VISIBLE : View.GONE);
         grille.setVisibility(plein ? View.GONE : View.VISIBLE);
         panneauScan.setVisibility(mode == GRILLE ? View.VISIBLE : View.GONE);
-        vue.setVisibility(mode == GRILLE ? View.GONE : View.VISIBLE);
-        vue.setLayoutParams(plein ? lp(-1, 0, 1f, 0, 0) : lp(-1, hauteurVideo, 0f, 0, 0));
+        cadre.setVisibility(mode == GRILLE ? View.GONE : View.VISIBLE);
+        logoHaut.setVisibility(plein ? View.GONE : View.VISIBLE);
+        coin.setVisibility(plein ? View.VISIBLE : View.GONE);
+        // Plein écran : l'image est étirée pour remplir tout l'écran
+        vue.setResizeMode(plein ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+                : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        majBandeau();
+        if (!plein) barreFavoris.setVisibility(View.GONE);
+        root.setFitsSystemWindows(!plein);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowManager.LayoutParams fenetre = getWindow().getAttributes();
+            fenetre.layoutInDisplayCutoutMode = plein
+                    ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            getWindow().setAttributes(fenetre);
+        }
+        cadre.setLayoutParams(plein ? lp(-1, 0, 1f, 0, 0) : lp(-1, hauteurVideo, 0f, 0, 0));
         tvEtat.setVisibility(mini ? View.VISIBLE : View.GONE);
         tvEtat.setTextColor(mini ? Ui.TXT : Color.WHITE);
         commandes.setVisibility(mini ? View.VISIBLE : View.GONE);
@@ -993,7 +1132,33 @@ public class TvKouameActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(plein
                 ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                   | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 : 0);
+        root.requestApplyInsets();
+    }
+
+    /** Annonces de la base, visibles pendant la lecture et relues toutes les 5 minutes. */
+    private final Runnable relirePub = this::majBandeau;
+
+    private void majBandeau() {
+        root.removeCallbacks(relirePub);
+        if (!plein && !mini) {
+            bandeau.setVisibility(View.GONE);
+            return;
+        }
+        String pub = Publicites.texte(this);
+        String texte = pub.isEmpty() ? "" : pub + "          ";
+        if (!texte.contentEquals(bandeau.getText())) bandeau.setText(texte);
+        bandeau.setVisibility(pub.isEmpty() ? View.GONE : View.VISIBLE);
+        bandeau.setSelected(true);
+        Publicites.rafraichir(this, this::majBandeau);
+        root.postDelayed(relirePub, 300000);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean actif) {
+        super.onWindowFocusChanged(actif);
+        if (actif && plein) afficherMode(PLEIN);
     }
 
     void rechercherANouveau() {
@@ -1028,6 +1193,11 @@ public class TvKouameActivity extends Activity {
                 image.setPadding(m, m, m, m);
                 cadre.addView(initiales, new FrameLayout.LayoutParams(-1, -1));
                 cadre.addView(image, new FrameLayout.LayoutParams(-1, -1));
+                // Case « favori » en haut à droite ; non focalisable pour que toucher l'affiche lise la chaîne
+                android.widget.CheckBox coche = new android.widget.CheckBox(TvKouameActivity.this);
+                coche.setFocusable(false);
+                coche.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.OR));
+                cadre.addView(coche, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
                 TextView nom = Ui.texte(TvKouameActivity.this, "", 12, Ui.TXT, false);
                 nom.setLines(2);
                 nom.setEllipsize(TextUtils.TruncateAt.END);
@@ -1043,6 +1213,9 @@ public class TvKouameActivity extends Activity {
             image.setImageBitmap(b);
             initiales.setText(b != null ? "" : c.nom.substring(0, Math.min(2, c.nom.length())).toUpperCase(Locale.ROOT));
             ((TextView) carte.getChildAt(1)).setText(c.nom);
+            android.widget.CheckBox coche = (android.widget.CheckBox) cadre.getChildAt(2);
+            coche.setChecked(rangFavori(c) >= 0);
+            coche.setOnClickListener(v -> basculerFavori(c));
             if (b == null && !c.logo.isEmpty() && demandees.add(c.logo)) chargerImage(c.logo);
             return carte;
         }

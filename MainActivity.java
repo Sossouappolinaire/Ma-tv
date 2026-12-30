@@ -54,6 +54,10 @@ public class MainActivity extends Activity {
                 tuile("🎬", "TV Célestin", CelestinActivity.class, false),
                 tuile("▶", "YouTube", YoutubeActivity.class, false),
                 tuile("📡", "Chaînes", ChainesActivity.class, false)), 16);
+        android.widget.Button favoris = Ui.bouton(this, "⭐ TV Kouamé Direct Favoris", Ui.VIOLET);
+        favoris.setOnClickListener(v -> startActivity(
+                new Intent(this, TvKouameActivity.class).putExtra("favoris", true)));
+        Ui.ajouter(carte, favoris, 10);
         contenu.addView(carte);
 
         Ui.ajouter(contenu, Ui.texte(this, "Menu", 18, Ui.TXT, true), 18);

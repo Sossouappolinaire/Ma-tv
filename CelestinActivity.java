@@ -30,9 +30,11 @@ public class CelestinActivity extends Activity {
     private ScrollView infos;
     private Button taille;
     private LinearLayout barre;
+    private android.widget.FrameLayout cadre;
+    private final Runnable cacherBarre = () -> { if (grand) barre.setVisibility(View.GONE); };
     private boolean toucheReduit;
     private boolean grand = true;
-    private String joue = "", pub = "";
+    private String joue = "";
     private int erreurs;
 
     private final Runnable verifier = new Runnable() {
@@ -53,8 +55,6 @@ public class CelestinActivity extends Activity {
             finish();
             return;
         }
-        pub = getSharedPreferences("celestin", MODE_PRIVATE).getString("pub", ProgrammeActivity.PUB)
-                .replace("\n", "   •   ");
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -62,17 +62,20 @@ public class CelestinActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.BLACK);
 
-        Ui.logo(page, "Ce");
+        // La vidéo remplit le cadre ; logo, boutons et bandeau sont posés dessus
+        android.widget.FrameLayout cadre = new android.widget.FrameLayout(this);
+        this.cadre = cadre;
+        LinearLayout coin = new LinearLayout(this);
+        Ui.logo(coin, "Ce");
 
         barre = new LinearLayout(this);
         barre.setVisibility(View.GONE);             // aucun bouton en plein écran
         Button retour = Ui.bouton(this, "← Retour", 0x99444444);
         retour.setOnClickListener(v -> finish());
-        taille = Ui.bouton(this, "⛶ Plein écran", 0x99444444);
+        taille = Ui.bouton(this, "🔽 Réduire", 0x99444444);
         taille.setOnClickListener(v -> redimensionner());
         barre.addView(retour);
         barre.addView(taille);
-        page.addView(barre);
 
         lecteur = new WebView(this);
         lecteur.setBackgroundColor(Color.BLACK);
@@ -80,14 +83,22 @@ public class CelestinActivity extends Activity {
         lecteur.getSettings().setDomStorageEnabled(true);
         lecteur.getSettings().setMediaPlaybackRequiresUserGesture(false);
         lecteur.addJavascriptInterface(this, "tv");
-        // En plein écran, un toucher sur la vidéo la réduit
+        // En plein écran, un toucher affiche ou cache les boutons
         lecteur.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) toucheReduit = grand;
-            if (!toucheReduit) return false;
-            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) redimensionner();
+            if (!grand) return false;
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                horloge.removeCallbacks(cacherBarre);
+                if (barre.getVisibility() == View.VISIBLE) barre.setVisibility(View.GONE);
+                else {
+                    barre.setVisibility(View.VISIBLE);
+                    horloge.postDelayed(cacherBarre, 5000);
+                }
+            }
             return true;
         });
-        page.addView(lecteur, new LinearLayout.LayoutParams(-1, 0, 1));
+        cadre.addView(lecteur, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        cadre.addView(coin, new android.widget.FrameLayout.LayoutParams(-2, -2));
+        cadre.addView(barre, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
 
         bandeau = Ui.texte(this, "", 16, Color.WHITE, true);
         bandeau.setSingleLine(true);
@@ -96,7 +107,8 @@ public class CelestinActivity extends Activity {
         bandeau.setHorizontallyScrolling(true);
         bandeau.setBackgroundColor(0xFF8E0F3A);
         bandeau.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(bandeau, new LinearLayout.LayoutParams(-1, -2));
+        cadre.addView(bandeau, new android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        page.addView(cadre, new LinearLayout.LayoutParams(-1, 0, 1));
 
         liste = Ui.texte(this, "", 15, Color.WHITE, false);
         infos = new ScrollView(this);
@@ -109,11 +121,11 @@ public class CelestinActivity extends Activity {
         joue = direct.optString("id");
         long depuis = (System.currentTimeMillis() - direct.optLong("h")) / 1000;
         String html = "<style>body{margin:0;background:#000}#p{width:100vw;height:100vh}</style><div id='p'></div>"
-                + "<script src='https://www.youtube.com/iframe_api'></script><script>"
+                + PleinEcran.ETIRER + "<script src='https://www.youtube.com/iframe_api'></script><script>"
                 + "var p,v=" + JSONObject.quote(joue) + ";"
                 + "function jouer(i,s){v=i;p.loadVideoById(i,s);}"
                 + "function onYouTubeIframeAPIReady(){p=new YT.Player('p',{videoId:v,"
-                + "playerVars:{autoplay:1,playsinline:1,start:" + depuis + "},events:{"
+                + "playerVars:{autoplay:1,playsinline:1,controls:0,start:" + depuis + "},events:{"
                 + "onStateChange:function(x){if(x.data==1)tv.lecture();if(x.data==0)tv.fini(v,false);},"
                 + "onError:function(){tv.fini(v,true);}}});}</script>";
         client = LecteurYoutube.charger(lecteur, "https://" + getPackageName(), html);
@@ -154,7 +166,8 @@ public class CelestinActivity extends Activity {
     private void ecrire() {
         long maintenant = System.currentTimeMillis();
         String aujourdHui = Planning.jour(maintenant);
-        StringBuilder b = new StringBuilder("📢 " + pub);
+        StringBuilder b = new StringBuilder(Publicites.texte(this));
+        Publicites.rafraichir(this, this::ecrire);
         StringBuilder t = new StringBuilder("Programme du " + aujourdHui + "\n\n");
         int suivants = 0;
         for (JSONObject o : Planning.tout(this)) {
@@ -176,10 +189,11 @@ public class CelestinActivity extends Activity {
     /** Grand écran en paysage, ou petit écran avec le programme en dessous. */
     private void redimensionner() {
         grand = !grand;
-        taille.setText("⛶ Plein écran");
+        taille.setText(grand ? "🔽 Réduire" : "⛶ Plein écran");
         infos.setVisibility(grand ? View.GONE : View.VISIBLE);
         barre.setVisibility(grand ? View.GONE : View.VISIBLE);
-        lecteur.setLayoutParams(grand ? new LinearLayout.LayoutParams(-1, 0, 1)
+        horloge.removeCallbacks(cacherBarre);
+        cadre.setLayoutParams(grand ? new LinearLayout.LayoutParams(-1, 0, 1)
                 : new LinearLayout.LayoutParams(-1, Ui.dp(this, 230)));
         setRequestedOrientation(grand ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -187,10 +201,7 @@ public class CelestinActivity extends Activity {
     }
 
     private void ecranEntier(boolean oui) {
-        getWindow().getDecorView().setSystemUiVisibility(oui
-                ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                : 0);
+        PleinEcran.activer(this, oui);
     }
 
     @Override

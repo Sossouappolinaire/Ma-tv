@@ -23,11 +23,17 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new PlayerView(this);
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
+        view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL);
+        view.setControllerAutoShow(false);       // les boutons ne viennent qu'au toucher
         setContentView(view);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        PleinEcran.activer(this, true);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean actif) {
+        super.onWindowFocusChanged(actif);
+        if (actif) PleinEcran.activer(this, true);
     }
 
     @Override
