@@ -31,9 +31,9 @@ public class CelestinActivity extends Activity {
     private Button taille;
     private LinearLayout barre;
     private android.widget.FrameLayout cadre;
-    private final Runnable cacherBarre = () -> { if (grand) barre.setVisibility(View.GONE); };
     private boolean toucheReduit;
     private boolean grand = true;
+    private final Runnable cacherBarre = () -> { if (grand) barre.setVisibility(View.GONE); };
     private String joue = "";
     private int erreurs;
 
