@@ -36,7 +36,7 @@ public class YoutubeActivity extends Activity {
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.setWebViewClient(new WebViewClient());
-        android.widget.ProgressBar barre = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        Progression barre = new Progression(this);
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override
             public void onShowCustomView(android.view.View v, CustomViewCallback fin) {
@@ -60,7 +60,12 @@ public class YoutubeActivity extends Activity {
                 barre.setVisibility(n < 100 ? android.view.View.VISIBLE : android.view.View.GONE);
             }
         });
-        page.addView(Ui.retour(this));
+        android.widget.Button films = Ui.bouton(this, "🎞 Mes films", Ui.VIOLET);
+        films.setOnClickListener(v -> startActivity(new android.content.Intent(this, FilmsYoutubeActivity.class)));
+        LinearLayout haut = new LinearLayout(this);
+        haut.addView(Ui.retour(this), new LinearLayout.LayoutParams(0, -2, 1));
+        haut.addView(films, new LinearLayout.LayoutParams(0, -2, 1));
+        page.addView(haut);
         page.addView(barre, new LinearLayout.LayoutParams(-1, -2));
         String recherche = getIntent().getStringExtra("recherche");
         web.loadUrl(recherche == null || recherche.isEmpty() ? "https://m.youtube.com"

@@ -44,6 +44,9 @@ public class SettingsActivity extends Activity {
         root.addView(help);
         root.addView(input);
         root.addView(save);
+        Button mesChaines = Ui.bouton(this, "📡 Voir les chaînes de mes playlists", Ui.VIOLET);
+        mesChaines.setOnClickListener(v -> startActivity(new android.content.Intent(this, ChainesActivity.class)));
+        Ui.ajouter(root, mesChaines, 12);
 
         Button vider = Ui.bouton(this, "", Ui.TXT);
         vider.setText("🧹 Vider le cache (" + taille(getCacheDir()) / 1048576 + " Mo)");

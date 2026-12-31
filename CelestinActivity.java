@@ -50,7 +50,7 @@ public class CelestinActivity extends Activity {
         Planning.completer(this);
         JSONObject direct = Planning.enCours(this);
         if (direct == null) {
-            Toast.makeText(this, "Aucun film à diffuser : tous ont déjà été programmés. Actualisez « Films ».",
+            Toast.makeText(this, "Aucun film à diffuser : tous ont déjà été programmés. Actualisez « Mes films » dans YouTube.",
                     Toast.LENGTH_LONG).show();
             finish();
             return;

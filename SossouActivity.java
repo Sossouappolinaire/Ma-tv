@@ -57,9 +57,6 @@ public class SossouActivity extends Activity {
         titre = Ui.texte(this, "TV Sossou · chargement…", 16, Color.WHITE, true);
         titre.setBackgroundColor(0x99000000);
         page.addView(titre, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
-        android.widget.Button tous = Ui.bouton(this, "📅 Chaînes programmées", Ui.VIOLET);
-        tous.setOnClickListener(v -> Grille.ouvrir(this));
-        page.addView(tous, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         bande = Ui.texte(this, "", 18, Color.WHITE, true);
         bande.setBackgroundColor(0xCC000000);
         bande.setSingleLine(true);

@@ -12,7 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class Ui {
-    static final int TXT = 0xFF1B1B1F, TXT2 = 0xFF6B6B73, JAUNE = 0xFFFFD54F, VIOLET = 0xFFC8143C;
+    static final int TXT = 0xFF1B1B1F, TXT2 = 0xFF6B6B73, JAUNE = 0xFFFFD54F, VIOLET = 0xFF008751;
     static final int OR = 0xFFFFC400;
 
     static void fenetre(Activity a) { a.requestWindowFeature(Window.FEATURE_NO_TITLE); }
@@ -54,6 +54,7 @@ final class Ui {
     static void occupe(Button b, String texte) {
         if (b.getTag() == null) b.setTag(b.getText());
         b.setEnabled(false);
+        if (!(b.getForeground() instanceof Progression.Reflet)) b.setForeground(new Progression.Reflet());
         b.setText(texte);
         android.graphics.drawable.Drawable d = new android.widget.ProgressBar(b.getContext()).getIndeterminateDrawable();
         d.setTint(b.getCurrentTextColor());   // roue visible sur tous les fonds
@@ -64,6 +65,10 @@ final class Ui {
     static void libre(Button b) {
         if (b.getTag() != null) b.setText((CharSequence) b.getTag());
         b.setTag(null);
+        if (b.getForeground() instanceof Progression.Reflet) {
+            ((Progression.Reflet) b.getForeground()).stop();
+            b.setForeground(null);
+        }
         b.setCompoundDrawables(null, null, null, null);
         b.setEnabled(true);
     }

@@ -103,7 +103,7 @@ public class TvKouameActivity extends Activity {
     final List<String> categories = new ArrayList<>();      // "" = toutes
     EditText etRecherche;
     TextView tvInfo, tvEtat, tvScan;
-    ProgressBar progres;
+    Progression progres;
     Button bScan;
 
     @Override
@@ -164,8 +164,7 @@ public class TvKouameActivity extends Activity {
         int q = Ui.dp(this, 10);
         panneauScan.setPadding(q, q, q, q);
         tvScan = Ui.texte(this, "", 13, Ui.TXT2, false);
-        progres = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progres.setProgressTintList(ColorStateList.valueOf(Ui.VIOLET));
+        progres = new Progression(this);
         bScan = Ui.bouton(this, "🔍 Analyser", Ui.VIOLET);
         bScan.setOnClickListener(v -> {
             if (scanEnCours) { arret = true; Ui.occupe(bScan, "Arrêt…"); }
@@ -745,9 +744,12 @@ public class TvKouameActivity extends Activity {
     String telechargerListe(String adresse) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(adresse).openConnection();
         c.setRequestProperty("User-Agent", "MaTV/1.0");
+        c.setRequestProperty("Accept-Encoding", "identity");
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
         if (c.getResponseCode() != 200) return null;
+        final int taille = c.getContentLength();   // -1 si le serveur ne l'indique pas
+        final long depart = System.currentTimeMillis();
         ByteArrayOutputStream tout = new ByteArrayOutputStream();
         try (InputStream in = c.getInputStream()) {
             byte[] buf = new byte[8192];
@@ -755,11 +757,16 @@ public class TvKouameActivity extends Activity {
             long affiche = 0;
             while (!arret && (n = in.read(buf)) > 0) {
                 tout.write(buf, 0, n);
-                if (System.currentTimeMillis() - affiche > 1000) {
+                if (System.currentTimeMillis() - affiche > 300) {
                     affiche = System.currentTimeMillis();
                     int ko = tout.size() / 1024;
-                    runOnUiThread(() -> tvScan.setText("Téléchargement de la liste : " + ko
-                            + " Ko  ·  " + nbMarche() + " chaînes"));
+                    final int recu = tout.size();
+                    final long vitesse = ko * 1000L / Math.max(1, affiche - depart);
+                    runOnUiThread(() -> {
+                        if (taille > 0) { progres.setMax(taille); progres.setProgress(recu); }
+                        tvScan.setText("Téléchargement de la liste : " + ko
+                                + (taille > 0 ? " / " + taille / 1024 : "") + " Ko  ·  " + vitesse + " Ko/s");
+                    });
                 }
             }
         }

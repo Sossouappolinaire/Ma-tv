@@ -50,12 +50,9 @@ public class ChainesActivity extends Activity {
         root.setFitsSystemWindows(true);
         root.setPadding(24, 24, 24, 24);
 
-        Button settings = Ui.bouton(this, "⚙ Paramètres", Ui.TXT);
-        settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         reload = Ui.bouton(this, "🔄 Actualiser", Ui.VIOLET);
         reload.setOnClickListener(v -> load());
         LinearLayout bar = new LinearLayout(this);
-        bar.addView(settings, new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(reload, new LinearLayout.LayoutParams(0, -2, 1));
 
         search = new EditText(this);

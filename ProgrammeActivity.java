@@ -14,6 +14,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,7 @@ public class ProgrammeActivity extends Activity {
         });
 
         page.addView(Ui.retour(this));
-        page.addView(Ui.texte(this, ids.isEmpty() ? "Importez d'abord vos vidéos dans « Films YouTube »."
+        page.addView(Ui.texte(this, ids.isEmpty() ? "Importez d'abord vos vidéos dans « YouTube », puis « Mes films »."
                 : "Cochez les vidéos du programme", 18, Ui.TXT, true));
         page.addView(liste, new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(valider);
@@ -87,6 +88,33 @@ public class ProgrammeActivity extends Activity {
             finish();
         });
         page.addView(auto);
+        Button dates = Ui.bouton(this, "📅 Voir les programmes par date", Ui.TXT);
+        dates.setOnClickListener(v -> historique());
+        page.addView(dates);
         setContentView(page);
+    }
+
+    private void historique() {
+        Map<String, StringBuilder> jours = new LinkedHashMap<>();
+        for (JSONObject o : Planning.tout(this)) {
+            String j = Planning.jour(o.optLong("h"));
+            if (!jours.containsKey(j)) jours.put(j, new StringBuilder());
+            jours.get(j).append(Planning.heure(o.optLong("h"))).append("  ").append(o.optString("titre")).append("\n\n");
+        }
+        if (jours.isEmpty()) {
+            android.widget.Toast.makeText(this, "Aucun programme enregistré.", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> dates = new ArrayList<>(jours.keySet());
+        Collections.reverse(dates);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Programmes par date")
+                .setItems(dates.toArray(new String[0]), (d, i) -> new android.app.AlertDialog.Builder(this)
+                        .setTitle(dates.get(i))
+                        .setMessage(jours.get(dates.get(i)))
+                        .setPositiveButton("← Retour", (x, y) -> historique())
+                        .show())
+                .setNegativeButton("Fermer", null)
+                .show();
     }
 }
