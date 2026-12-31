@@ -155,8 +155,6 @@ public class SossouActivity extends Activity {
             JSONObject p = grille.optJSONObject(i);
             if (p == null || p.optLong("debut") > maintenant || p.optLong("fin") <= maintenant) continue;
             trouve = true;
-            annoncer(p.optLong("annonce_debut") <= maintenant && maintenant < p.optLong("annonce_fin")
-                    && !p.isNull("annonce") ? p.optString("annonce") : "");
             // toute correction de la grille (chaîne, titre, type) est prise en compte
             String cle = p.optLong("debut") + "|" + p.optString("type") + "|" + p.optString("url") + "|" + p.optString("titre");
             if (cle.equals(enCours)) break;
@@ -181,7 +179,6 @@ public class SossouActivity extends Activity {
             break;
         }
         if (!trouve && grille.length() > 0 && !"vide".equals(enCours)) {
-            annoncer("");
             enCours = "vide";   // trou dans la grille : l'émission terminée ne continue pas
             secours = "";
             horloge.removeCallbacks(relance);
@@ -190,6 +187,17 @@ public class SossouActivity extends Activity {
             ecranPub.setText("Reprise des programmes dans un instant");
             ecranPub.setVisibility(android.view.View.VISIBLE);
         }
+        // bande toujours visible (sauf écran de publicité) : annonce de la grille, sinon annonces de la base
+        Publicites.rafraichir(this, null);
+        long t = System.currentTimeMillis() + decalage;
+        String texte = "";
+        for (int i = 0; i < grille.length(); i++) {
+            JSONObject p = grille.optJSONObject(i);
+            if (p == null || p.isNull("annonce")) continue;
+            if (p.optLong("annonce_debut") <= t && t < p.optLong("annonce_fin")) texte = p.optString("annonce");
+        }
+        if (texte.isEmpty()) texte = Publicites.texte(this);
+        annoncer(ecranPub.getVisibility() == android.view.View.VISIBLE ? "" : texte);
         horloge.postDelayed(tic, 5000);
     }
 

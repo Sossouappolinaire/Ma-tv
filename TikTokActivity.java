@@ -35,6 +35,13 @@ public class TikTokActivity extends Activity {
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        // Se présenter comme un ordinateur : site en grand écran, adapté à la télé, avec connexion par code QR
+        web.getSettings().setUserAgentString(web.getSettings().getUserAgentString()
+                .replaceFirst("\\(.*?\\)", "(Windows NT 10.0; Win64; x64)")
+                .replace("Version/4.0 ", "").replace("Mobile ", ""));
+        web.getSettings().setUseWideViewPort(true);
+        web.getSettings().setLoadWithOverviewMode(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -74,7 +81,7 @@ public class TikTokActivity extends Activity {
         });
 
         android.widget.Button connexion = Ui.bouton(this, "👤 Se connecter", Ui.VIOLET);
-        connexion.setOnClickListener(v -> web.loadUrl("https://www.tiktok.com/login"));
+        connexion.setOnClickListener(v -> web.loadUrl("https://www.tiktok.com/login/qrcode"));
         android.widget.Button publier = Ui.bouton(this, "➕ Publier", Ui.VIOLET);
         publier.setOnClickListener(v -> web.loadUrl("https://www.tiktok.com/upload"));
         android.widget.Button agrandir = Ui.bouton(this, "⛶ Plein écran", Ui.TXT);
@@ -130,13 +137,13 @@ public class TikTokActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        web.onPause();
+        if (web != null) web.onPause();
         CookieManager.getInstance().flush();   // garde la connexion au compte
     }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); }
+    protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override
-    protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    protected void onDestroy() { if (web != null) web.destroy(); super.onDestroy(); }
 }
