@@ -176,23 +176,16 @@ public class TvKouameActivity extends Activity {
             if (scanEnCours) { relancer = true; arret = true; Ui.occupe(bScan, "Redémarrage…"); }
             else rechercherANouveau();
         });
-        EditText etCode = new EditText(this);
-        etCode.setHint("Code chaîne");
-        etCode.setSingleLine();
         Button bCode = Ui.bouton(this, "📥 Importer", Ui.VIOLET);
         bCode.setOnClickListener(v -> {
-            if (!etCode.getText().toString().trim().equalsIgnoreCase("arrow")) {
-                Toast.makeText(this, "Code chaîne incorrect", Toast.LENGTH_SHORT).show();
-            } else if (scanEnCours) {
+            if (scanEnCours) {
                 Toast.makeText(this, "Arrêtez d'abord la recherche", Toast.LENGTH_SHORT).show();
             } else {
                 prefs.edit().putBoolean("code_ok", true).apply();
-                etCode.setText("");
                 importerDepuisBase();
                 Publicites.importerProgrammes();
             }
         });
-        panneauScan.addView(etCode);
         panneauScan.addView(bCode, lp(-1, -2, 0f, 6, 0));
         panneauScan.addView(tvScan);
         panneauScan.addView(progres, lp(-1, -2, 0f, 6, 0));
@@ -320,10 +313,10 @@ public class TvKouameActivity extends Activity {
         for (int i = 0; voulue != null && i < affichees.size(); i++)
             if (affichees.get(i).url.equals(voulue)) { direct = true; jouer(i); break; }
 
-        // La base n'est lue qu'après saisie du code chaîne (retenu ensuite sur ce téléphone)
+        // La base n'est lue qu'après un premier « Importer » (retenu ensuite sur ce téléphone)
         bScan.setVisibility(View.GONE);
         if (prefs.getBoolean("code_ok", false)) importerDepuisBase();
-        else tvScan.setText("Tapez le code chaîne puis « Importer »");
+        else tvScan.setText("Touchez « Importer » pour charger les chaînes");
     }
 
     void importerDepuisBase() {

@@ -14,6 +14,8 @@ import android.widget.TextView;
 final class Ui {
     static final int TXT = 0xFF1B1B1F, TXT2 = 0xFF6B6B73, JAUNE = 0xFFFFD54F, VIOLET = 0xFF008751;
     static final int OR = 0xFFFFC400;
+    /** Décoche le bouton qui attend son 2e toucher. */
+    private static Runnable arme;
 
     static void fenetre(Activity a) { a.requestWindowFeature(Window.FEATURE_NO_TITLE); }
     static int dp(Context c, int v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
@@ -78,7 +80,41 @@ final class Ui {
         parent.addView(v, lp);
     }
     static Button bouton(Context c, String t, int couleur) {
-        Button b = new Button(c);
+        // 1er toucher : le bouton change de couleur. 2e toucher : l'action se lance.
+        final boolean rouge = Color.red(couleur) >= 0x80 && Color.green(couleur) < 0x60 && Color.blue(couleur) < 0x80;
+        Button b = new Button(c) {
+            private android.graphics.drawable.Drawable fondAvant;
+            private android.content.res.ColorStateList texteAvant;
+
+            @Override
+            public boolean performClick() {
+                if (fondAvant == null) {
+                    if (arme != null) arme.run();   // un seul bouton coché à la fois
+                    fondAvant = getBackground();
+                    texteAvant = getTextColors();
+                    setBackground(appui(rond(rouge ? Color.BLACK : 0xFFD50000, 12, getContext())));
+                    setTextColor(Color.WHITE);
+                    arme = this::decocher;
+                    return true;
+                }
+                decocher();
+                arme = null;
+                return super.performClick();
+            }
+
+            private void decocher() {
+                if (fondAvant == null) return;
+                setBackground(fondAvant);
+                setTextColor(texteAvant);
+                fondAvant = null;
+            }
+
+            @Override
+            protected void onDetachedFromWindow() {
+                if (fondAvant != null) { decocher(); arme = null; }
+                super.onDetachedFromWindow();
+            }
+        };
         b.setText(t);
         b.setTextColor(Color.WHITE);
         b.setBackground(appui(rond(couleur, 12, c)));

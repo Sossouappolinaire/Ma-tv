@@ -1,0 +1,9 @@
+Mise à jour du 01/01/2027
+
+Base Supabase tv-kouame-2 (déjà en place, rien à installer) :
+- La mise à jour automatique lit la liste en français et 20 listes par pays.
+- 10 chaînes ajoutées via les pays francophones.
+- 18 chaînes ajoutées depuis fr.m3u8 (47 insérées, 29 en échec au test).
+Les chaînes sont chargées par l'application : « arrow » puis « Importer » dans TV Kouamé.
+
+Le code de l'application est celui de MaTV-corrige.zip, sans modification.

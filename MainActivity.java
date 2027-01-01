@@ -42,6 +42,16 @@ public class MainActivity extends Activity {
                 tuile("▶", "YouTube", YoutubeActivity.class),
                 tuile("🎵", "TikTok", TikTokActivity.class)), 8);
 
+        Ui.ajouter(contenu, Ui.texte(this, "Séries africaines", 18, Color.WHITE, true), 22);
+        Ui.ajouter(contenu, rangee(0xFF008751,
+                lien("🎭", "A+ Ivoire", "https://www.youtube.com/@AplusIvoire_divertissement/videos"),
+                lien("📺", "RTI", "https://www.youtube.com/user/RTIOFFICIEL/streams"),
+                lien("🎬", "A+ sur Canal+", "https://play.google.com/store/search?q=canal%2B&c=apps")), 8);
+
+        Ui.ajouter(contenu, rangee(0xFF008751,
+                lien("🌍", "Afro Séries", "https://www.youtube.com/@AfroSeries_Officiel"),
+                lien("🎥", "Nollywood TV", "https://www.youtube.com/@Nollywoodtvfr/videos")), 8);
+
         ScrollView defile = new ScrollView(this);
         defile.addView(contenu);
         page.addView(defile, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -116,6 +126,20 @@ public class MainActivity extends Activity {
         t.setGravity(Gravity.CENTER);
         Ui.tactile(t);
         t.setOnClickListener(v -> startActivity(new Intent(this, ecran)));
+        return t;
+    }
+
+    /** Tuile qui ouvre la page officielle dans son application. */
+    private TextView lien(String icone, String nom, String adresse) {
+        TextView t = tuile(icone, nom, null);
+        t.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(adresse)));
+            } catch (android.content.ActivityNotFoundException e) {
+                android.widget.Toast.makeText(this, "Aucune application pour ouvrir ce lien",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
         return t;
     }
 
